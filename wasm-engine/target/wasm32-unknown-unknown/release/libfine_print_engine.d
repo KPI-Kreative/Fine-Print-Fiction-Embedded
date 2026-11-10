@@ -1,0 +1,1 @@
+L:\Development\Hackathons\Kiroween\Embedded\Fine-Print-Fiction-Embedded\wasm-engine\target\wasm32-unknown-unknown\release\libfine_print_engine.rlib: L:\Development\Hackathons\Kiroween\Embedded\Fine-Print-Fiction-Embedded\wasm-engine\src\lib.rs

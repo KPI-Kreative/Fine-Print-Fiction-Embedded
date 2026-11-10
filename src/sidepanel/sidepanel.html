@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fine Print Fiction</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <!-- ── Header ───────────────────────────────────────────── -->
+  <header class="topbar">
+    <span class="logo">📖</span>
+    <span class="title">Fine Print Fiction</span>
+    <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Open settings">⚙</button>
+  </header>
+
+  <!-- ── Page meta bar ────────────────────────────────────── -->
+  <div id="meta-bar" class="meta-bar" hidden>
+    <span id="meta-wc" class="meta-chip" title="Word count">📝 –</span>
+    <span id="meta-rt" class="meta-chip" title="Reading time">⏱ –</span>
+    <a id="meta-url" class="meta-chip meta-link" href="#" target="_blank" title="Open original page">🔗 Source</a>
+  </div>
+
+  <!-- ── Summarize button ─────────────────────────────────── -->
+  <div class="action-bar">
+    <button id="btn-summarize" class="btn btn-primary">✨ Summarize</button>
+    <button id="btn-copy"      class="btn btn-ghost" title="Copy summary" hidden>📋 Copy</button>
+  </div>
+
+  <!-- ── State views ──────────────────────────────────────── -->
+  <div id="view-idle" class="view">
+    <div class="empty-state">
+      <div class="empty-icon">📄</div>
+      <p>Click <strong>Summarize</strong> to read &amp; summarize the current page using AI.</p>
+    </div>
+  </div>
+
+  <div id="view-loading" class="view" hidden>
+    <div class="loading-wrap">
+      <div class="spinner" aria-label="Loading…"></div>
+      <p id="loading-msg">Extracting page content…</p>
+    </div>
+  </div>
+
+  <div id="view-error" class="view" hidden>
+    <div class="error-box">
+      <p id="error-msg"></p>
+      <button id="btn-retry" class="btn btn-primary">↩ Retry</button>
+    </div>
+  </div>
+
+  <div id="view-result" class="view" hidden>
+    <!-- AI summary -->
+    <section class="section" id="section-ai">
+      <h2 class="section-title">AI Summary</h2>
+      <div id="summary-content" class="summary-content"></div>
+    </section>
+
+    <!-- Key sentences (Rust extractive fallback) -->
+    <section class="section" id="section-key" hidden>
+      <h2 class="section-title">Key Sentences <span class="badge">offline</span></h2>
+      <ul id="key-sentences-list" class="key-list"></ul>
+    </section>
+
+    <!-- Source links -->
+    <section class="section" id="section-links" hidden>
+      <h2 class="section-title">Page Links</h2>
+      <ul id="links-list" class="links-list"></ul>
+    </section>
+  </div>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

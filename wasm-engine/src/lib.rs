@@ -1,0 +1,828 @@
+//! fine-print-engine — Rust/WASM core for the Fine Print Fiction browser extension.
+//!
+//! Everything that was previously scattered across JavaScript helpers now lives here:
+//!
+//! | Migrated from JS              | Rust function(s)                              |
+//! |-------------------------------|-----------------------------------------------|
+//! | extractPageText() DOM walk    | `extract_text_from_html()`                    |
+//! | extractLinks() DOM walk       | `extract_links_from_html()`                   |
+//! | markdownToHtml()              | `markdown_to_html()`                          |
+//! | escapeHtml() / escapeAttr()   | `escape_html()` / `escape_attr()`             |
+//! | safeHostname()                | `safe_hostname()`                             |
+//! | API key validation            | `validate_api_key()`                          |
+//! | render_summary_html()         | `render_summary_html()`  (new: full HTML out) |
+//!
+//! JavaScript files are now pure browser-API glue — no logic remains there.
+
+use scraper::{Html, Selector, ElementRef, Node};
+use serde::{Deserialize, Serialize};
+use wasm_bindgen::prelude::*;
+
+// ── Helper: lazy selector ────────────────────────────────────────────────────
+macro_rules! sel {
+    ($s:expr) => {
+        Selector::parse($s).expect("valid selector")
+    };
+}
+
+// ============================================================================
+// Public data types
+// ============================================================================
+
+/// Structured page extraction result.
+#[derive(Serialize, Deserialize)]
+pub struct ExtractedPage {
+    pub text: String,
+    pub word_count: usize,
+    pub reading_time_minutes: f32,
+    pub paragraphs: Vec<String>,
+}
+
+/// A single anchor link found on the page.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SourceLink {
+    pub text: String,
+    pub url: String,
+    /// e.g. "example.com"
+    pub domain: String,
+}
+
+/// Full result handed back to the side-panel JS.
+#[derive(Serialize, Deserialize)]
+pub struct SummaryResult {
+    pub cleaned_text: String,
+    pub key_sentences: Vec<String>,
+    pub word_count: usize,
+    pub reading_time_minutes: f32,
+    pub source_links: Vec<SourceLink>,
+    pub prompt_text: String,
+}
+
+/// Validation result for an OpenAI API key.
+#[derive(Serialize, Deserialize)]
+pub struct KeyValidation {
+    pub valid: bool,
+    pub error: String,
+}
+
+// ============================================================================
+// HTML parsing (migrated from content.js)
+// ============================================================================
+
+/// Extract readable plain text from a raw HTML string.
+///
+/// Replaces the JavaScript `extractPageText()` DOM walk.  Uses the `scraper`
+/// crate (html5ever) which is 100 % Rust and compiles to WASM.
+#[wasm_bindgen]
+pub fn extract_text_from_html(html: &str) -> String {
+    let doc = Html::parse_document(html);
+
+    // Tags whose subtree we skip entirely
+    const SKIP: &[&str] = &[
+        "script", "style", "noscript", "svg", "iframe",
+        "nav", "footer", "header", "aside",
+    ];
+
+    // Tags that should produce a paragraph break in the output
+    const BLOCK: &[&str] = &[
+        "p", "h1", "h2", "h3", "h4", "h5", "h6",
+        "li", "blockquote", "section", "article", "div", "tr",
+    ];
+
+    let mut out = String::with_capacity(html.len() / 4);
+    walk_node(doc.root_element(), SKIP, BLOCK, &mut out);
+    clean_and_normalize(&out)
+}
+
+/// Extract all meaningful anchor links from a raw HTML string.
+///
+/// Returns a JSON array of `{ text, url, domain }` objects.
+/// Replaces the JavaScript `extractLinks()` function.
+#[wasm_bindgen]
+pub fn extract_links_from_html(html: &str, base_url: &str) -> String {
+    let doc  = Html::parse_document(html);
+    let sel  = sel!("a[href]");
+    let base = base_url.trim_end_matches('/');
+
+    let mut links: Vec<SourceLink> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for el in doc.select(&sel) {
+        let href = match el.value().attr("href") {
+            Some(h) => h.trim().to_string(),
+            None    => continue,
+        };
+
+        // Skip anchors and javascript: URIs
+        if href.starts_with('#') || href.starts_with("javascript:") || href.is_empty() {
+            continue;
+        }
+
+        // Resolve relative URLs
+        let url = if href.starts_with("http://") || href.starts_with("https://") {
+            href.clone()
+        } else if href.starts_with("//") {
+            format!("https:{}", href)
+        } else if href.starts_with('/') {
+            format!("{}{}", base, href)
+        } else {
+            format!("{}/{}", base, href)
+        };
+
+        if seen.contains(&url) {
+            continue;
+        }
+
+        let text = el.text().collect::<String>().trim().to_string();
+        if text.len() < 3 {
+            continue;
+        }
+
+        seen.insert(url.clone());
+        let domain = hostname_from_url(&url);
+        links.push(SourceLink { text, url, domain });
+    }
+
+    serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_string())
+}
+
+// ============================================================================
+// Rendering helpers (migrated from sidepanel.js)
+// ============================================================================
+
+/// Convert the subset of Markdown that OpenAI returns into safe HTML.
+///
+/// Replaces the JavaScript `markdownToHtml()` function.
+/// Input is treated as untrusted — all embedded HTML is escaped first.
+#[wasm_bindgen]
+pub fn markdown_to_html(markdown: &str) -> String {
+    // We work line-by-line so list detection is reliable
+    let mut html   = String::with_capacity(markdown.len() * 2);
+    let mut in_ul  = false;
+    let mut in_ol  = false;
+    let mut in_p   = false;
+
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+
+        // Headings
+        if let Some(rest) = trimmed.strip_prefix("### ") {
+            close_open(&mut html, &mut in_ul, &mut in_ol, &mut in_p);
+            html.push_str(&format!("<h4>{}</h4>", inline_format(rest)));
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("## ") {
+            close_open(&mut html, &mut in_ul, &mut in_ol, &mut in_p);
+            html.push_str(&format!("<h3>{}</h3>", inline_format(rest)));
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("# ") {
+            close_open(&mut html, &mut in_ul, &mut in_ol, &mut in_p);
+            html.push_str(&format!("<h2>{}</h2>", inline_format(rest)));
+            continue;
+        }
+
+        // Unordered list items  "- item" or "* item"
+        if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+            if in_p  { html.push_str("</p>"); in_p  = false; }
+            if in_ol { html.push_str("</ol>"); in_ol = false; }
+            if !in_ul { html.push_str("<ul>"); in_ul = true; }
+            html.push_str(&format!("<li>{}</li>", inline_format(rest)));
+            continue;
+        }
+
+        // Ordered list items  "1. item"
+        if let Some(pos) = trimmed.find(". ") {
+            let prefix = &trimmed[..pos];
+            if prefix.chars().all(|c| c.is_ascii_digit()) {
+                let rest = &trimmed[pos + 2..];
+                if in_p  { html.push_str("</p>"); in_p  = false; }
+                if in_ul { html.push_str("</ul>"); in_ul = false; }
+                if !in_ol { html.push_str("<ol>"); in_ol = true; }
+                html.push_str(&format!("<li>{}</li>", inline_format(rest)));
+                continue;
+            }
+        }
+
+        // Blank line → close paragraph / lists
+        if trimmed.is_empty() {
+            close_open(&mut html, &mut in_ul, &mut in_ol, &mut in_p);
+            continue;
+        }
+
+        // Regular paragraph text
+        if in_ul { html.push_str("</ul>"); in_ul = false; }
+        if in_ol { html.push_str("</ol>"); in_ol = false; }
+        if !in_p { html.push_str("<p>"); in_p = true; } else { html.push_str("<br>"); }
+        html.push_str(&inline_format(trimmed));
+    }
+
+    // Close anything left open
+    if in_ul { html.push_str("</ul>"); }
+    if in_ol { html.push_str("</ol>"); }
+    if in_p  { html.push_str("</p>"); }
+
+    html
+}
+
+/// Escape a string for safe insertion between HTML tags.
+/// Replaces the JavaScript `escapeHtml()` function.
+#[wasm_bindgen]
+pub fn escape_html(s: &str) -> String {
+    escape_html_inner(s)
+}
+
+/// Escape a string for safe use inside an HTML attribute value.
+/// Replaces the JavaScript `escapeAttr()` function.
+#[wasm_bindgen]
+pub fn escape_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+     .replace('"', "&quot;")
+     .replace('<', "&lt;")
+     .replace('>', "&gt;")
+     .replace('\'', "&#39;")
+}
+
+/// Extract the hostname from a URL string.
+/// Replaces the JavaScript `safeHostname()` / `new URL(url).hostname` pattern.
+#[wasm_bindgen]
+pub fn safe_hostname(url: &str) -> String {
+    hostname_from_url(url)
+}
+
+/// Build a fully rendered HTML string for the entire summary panel result.
+///
+/// This is the highest-level rendering function — JavaScript only needs to do
+/// `element.innerHTML = render_summary_html(result_json)` with no logic of its own.
+#[wasm_bindgen]
+pub fn render_summary_html(result_json: &str, ai_summary_md: &str, ai_error: &str) -> String {
+    let result: SummaryResult = match serde_json::from_str(result_json) {
+        Ok(r)  => r,
+        Err(e) => return format!("<p class='error'>Failed to parse result: {}</p>", escape_html_inner(&e.to_string())),
+    };
+
+    let mut html = String::new();
+
+    // ── AI summary section ───────────────────────────────────
+    if !ai_summary_md.is_empty() {
+        html.push_str(r#"<section class="section" id="section-ai">"#);
+        html.push_str(r#"<h2 class="section-title">AI Summary</h2>"#);
+        html.push_str(r#"<div class="summary-content">"#);
+        html.push_str(&markdown_to_html(ai_summary_md));
+        html.push_str("</div></section>");
+    } else if !ai_error.is_empty() {
+        html.push_str(r#"<section class="section" id="section-ai">"#);
+        html.push_str(r#"<h2 class="section-title">AI Summary</h2>"#);
+        html.push_str(r#"<div class="summary-content">"#);
+        html.push_str(&format!(
+            r#"<span class="error-inline">{}</span>"#,
+            escape_html_inner(ai_error)
+        ));
+        html.push_str("</div></section>");
+    }
+
+    // ── Key sentences (Rust extractive fallback) ─────────────
+    if !result.key_sentences.is_empty() {
+        html.push_str(r#"<section class="section" id="section-key">"#);
+        html.push_str(r#"<h2 class="section-title">Key Sentences <span class="badge">offline</span></h2>"#);
+        html.push_str(r#"<ul class="key-list">"#);
+        for sentence in &result.key_sentences {
+            html.push_str(&format!("<li>{}</li>", escape_html_inner(sentence)));
+        }
+        html.push_str("</ul></section>");
+    }
+
+    // ── Source links ─────────────────────────────────────────
+    if !result.source_links.is_empty() {
+        html.push_str(r#"<section class="section" id="section-links">"#);
+        html.push_str(r#"<h2 class="section-title">Page Links</h2>"#);
+        html.push_str(r#"<ul class="links-list">"#);
+        for link in result.source_links.iter().take(30) {
+            html.push_str(&format!(
+                r#"<li><a href="{href}" target="_blank" rel="noopener noreferrer">{text}</a><span class="link-domain">{domain}</span></li>"#,
+                href   = escape_attr(&link.url),
+                text   = escape_html_inner(&link.text),
+                domain = escape_html_inner(&link.domain),
+            ));
+        }
+        html.push_str("</ul></section>");
+    }
+
+    html
+}
+
+/// Render the meta-bar chips as an HTML fragment.
+/// Returns `<span>` elements the JS can drop straight into the meta bar.
+#[wasm_bindgen]
+pub fn render_meta_html(word_count: usize, reading_time_minutes: f32, page_url: &str) -> String {
+    let rt = if reading_time_minutes < 1.0 {
+        "< 1".to_string()
+    } else {
+        format!("{}", reading_time_minutes.round() as usize)
+    };
+
+    // Format word count with thousands separator
+    let wc = format_number(word_count);
+
+    format!(
+        r#"<span class="meta-chip" title="Word count">📝 {wc} words</span>
+<span class="meta-chip" title="Reading time">⏱ {rt} min read</span>
+<a class="meta-chip meta-link" href="{url}" target="_blank" rel="noopener noreferrer" title="Open original page">🔗 Source</a>"#,
+        wc  = wc,
+        rt  = rt,
+        url = escape_attr(page_url),
+    )
+}
+
+// ============================================================================
+// API key validation (migrated from options.js)
+// ============================================================================
+
+/// Validate an OpenAI API key string.
+///
+/// Returns a JSON `{ valid: bool, error: string }`.
+/// Replaces the inline validation logic in `options.js`.
+#[wasm_bindgen]
+pub fn validate_api_key(key: &str) -> String {
+    let key = key.trim();
+
+    let result = if key.is_empty() {
+        KeyValidation { valid: false, error: "Please enter an API key.".into() }
+    } else if !key.starts_with("sk-") {
+        KeyValidation {
+            valid: false,
+            error: "Key should start with 'sk-'. Double-check your key.".into(),
+        }
+    } else if key.len() < 20 {
+        KeyValidation { valid: false, error: "Key looks too short. Double-check your key.".into() }
+    } else {
+        KeyValidation { valid: true, error: String::new() }
+    };
+
+    serde_json::to_string(&result).unwrap_or_else(|_| r#"{"valid":false,"error":"internal error"}"#.into())
+}
+
+// ============================================================================
+// Existing pipeline exports (unchanged API, internals improved)
+// ============================================================================
+
+#[wasm_bindgen]
+pub fn clean_text(raw: &str) -> String {
+    clean_and_normalize(raw)
+}
+
+#[wasm_bindgen]
+pub fn extract_page(raw_text: &str) -> JsValue {
+    let text = clean_and_normalize(raw_text);
+    let paragraphs: Vec<String> = text
+        .split('\n')
+        .map(|p| p.trim().to_string())
+        .filter(|p| p.len() > 30)
+        .collect();
+    let word_count           = count_words(&text);
+    let reading_time_minutes = word_count as f32 / 238.0;
+    let page = ExtractedPage { text, word_count, reading_time_minutes, paragraphs };
+    serde_wasm_bindgen::to_value(&page).unwrap_or(JsValue::NULL)
+}
+
+/// Build the full SummaryResult.  Now also accepts raw HTML so it can parse
+/// links itself; `links_json` is kept for callers that pre-extracted links.
+#[wasm_bindgen]
+pub fn build_summary_result(raw_text: &str, links_json: &str, max_prompt_chars: usize) -> JsValue {
+    let cleaned              = clean_and_normalize(raw_text);
+    let word_count           = count_words(&cleaned);
+    let reading_time_minutes = word_count as f32 / 238.0;
+    let key_sentences        = extract_key_sentences(&cleaned, 5);
+    let source_links: Vec<SourceLink> = serde_json::from_str(links_json).unwrap_or_default();
+
+    let prompt_text = if cleaned.len() > max_prompt_chars {
+        let truncated = &cleaned[..max_prompt_chars];
+        match truncated.rfind(". ") {
+            Some(i) => truncated[..=i].to_string(),
+            None    => truncated.to_string(),
+        }
+    } else {
+        cleaned.clone()
+    };
+
+    let result = SummaryResult {
+        cleaned_text: cleaned,
+        key_sentences,
+        word_count,
+        reading_time_minutes,
+        source_links,
+        prompt_text,
+    };
+    serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::NULL)
+}
+
+/// Build a summary result directly from raw HTML — no JS pre-processing needed.
+/// JS just calls `document.documentElement.outerHTML` and passes it here.
+#[wasm_bindgen]
+pub fn build_summary_result_from_html(html: &str, base_url: &str, max_prompt_chars: usize) -> String {
+    let raw_text        = extract_text_from_html(html);
+    let links_json_str  = extract_links_from_html(html, base_url);
+    let cleaned         = clean_and_normalize(&raw_text);
+    let word_count      = count_words(&cleaned);
+    let reading_time_minutes = word_count as f32 / 238.0;
+    let key_sentences   = extract_key_sentences(&cleaned, 5);
+    let source_links: Vec<SourceLink> = serde_json::from_str(&links_json_str).unwrap_or_default();
+
+    let prompt_text = if cleaned.len() > max_prompt_chars {
+        let truncated = &cleaned[..max_prompt_chars];
+        match truncated.rfind(". ") {
+            Some(i) => truncated[..=i].to_string(),
+            None    => truncated.to_string(),
+        }
+    } else {
+        cleaned.clone()
+    };
+
+    let result = SummaryResult {
+        cleaned_text: cleaned,
+        key_sentences,
+        word_count,
+        reading_time_minutes,
+        source_links,
+        prompt_text,
+    };
+    serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string())
+}
+
+#[wasm_bindgen]
+pub fn build_llm_prompt(page_text: &str, page_url: &str, page_title: &str) -> String {
+    let system = "You are a precise, neutral reading assistant. \
+        Summarize the provided web page content clearly and concisely. \
+        Structure your response as:\n\
+        1. **TL;DR** (1-2 sentences)\n\
+        2. **Key Points** (bullet list, 3-7 items)\n\
+        3. **Important Details** (brief paragraph)\n\
+        4. **Source** (the URL provided)\n\
+        Be factual. Do not add opinions or information not present in the source.";
+
+    let user = format!(
+        "Please summarize this web page.\n\nTitle: {}\nURL: {}\n\nContent:\n{}",
+        page_title, page_url, page_text
+    );
+    serde_json::json!({ "system": system, "user": user }).to_string()
+}
+
+#[wasm_bindgen]
+pub fn chunk_text(text: &str, max_chars: usize) -> String {
+    let chunks = chunk_by_sentences(text, max_chars);
+    serde_json::to_string(&chunks).unwrap_or_else(|_| "[]".to_string())
+}
+
+#[wasm_bindgen]
+pub fn reading_time(text: &str) -> f32 {
+    count_words(text) as f32 / 238.0
+}
+
+#[wasm_bindgen]
+pub fn word_count(text: &str) -> usize {
+    count_words(text)
+}
+
+// ============================================================================
+// Private helpers
+// ============================================================================
+
+/// Recursively walk an HTML element tree, collecting visible text.
+fn walk_node<'a>(el: ElementRef<'a>, skip: &[&str], block: &[&str], out: &mut String) {
+    for child in el.children() {
+        match child.value() {
+            Node::Text(t) => {
+                out.push_str(&t.text);
+            }
+            Node::Element(e) => {
+                let tag = e.name().to_lowercase();
+                if skip.contains(&tag.as_str()) {
+                    continue;
+                }
+                // Skip elements with aria/role that mark navigation
+                let role = e.attr("role").unwrap_or("");
+                if matches!(role, "banner" | "navigation" | "complementary") {
+                    continue;
+                }
+                let is_block = block.contains(&tag.as_str());
+                if is_block { out.push('\n'); }
+                if let Some(child_el) = ElementRef::wrap(child) {
+                    walk_node(child_el, skip, block, out);
+                }
+                if is_block { out.push('\n'); }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn clean_and_normalize(raw: &str) -> String {
+    let mut result = String::with_capacity(raw.len());
+    let mut last_was_space   = false;
+    let mut last_was_newline = false;
+    let mut newline_count    = 0usize;
+
+    for ch in raw.chars() {
+        match ch {
+            '\u{00A0}' | '\u{200B}' | '\u{FEFF}' | '\u{200C}' | '\u{200D}' => {
+                if !last_was_space {
+                    result.push(' ');
+                    last_was_space = true; last_was_newline = false; newline_count = 0;
+                }
+            }
+            '\r' => {}
+            '\n' => {
+                newline_count += 1;
+                if newline_count <= 2 { result.push('\n'); }
+                last_was_space = false; last_was_newline = true;
+            }
+            '\t' => {
+                if !last_was_space {
+                    result.push(' ');
+                    last_was_space = true; last_was_newline = false; newline_count = 0;
+                }
+            }
+            ' ' => {
+                if !last_was_space && !last_was_newline {
+                    result.push(' ');
+                    last_was_space = true; newline_count = 0;
+                }
+            }
+            c => {
+                result.push(c);
+                last_was_space = false; last_was_newline = false; newline_count = 0;
+            }
+        }
+    }
+    result.trim().to_string()
+}
+
+fn count_words(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+fn extract_key_sentences(text: &str, n: usize) -> Vec<String> {
+    let sentences: Vec<&str> = text
+        .split(|c| c == '.' || c == '!' || c == '?')
+        .map(|s| s.trim())
+        .filter(|s| s.split_whitespace().count() >= 6)
+        .collect();
+
+    if sentences.is_empty() { return vec![]; }
+
+    let stop_words = stop_words_set();
+    let mut freq: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+
+    for word in text.split_whitespace() {
+        let w = word.to_lowercase().trim_matches(|c: char| !c.is_alphabetic()).to_string();
+        if w.len() > 2 && !stop_words.contains(w.as_str()) {
+            *freq.entry(w).or_insert(0) += 1;
+        }
+    }
+
+    let mut scored: Vec<(usize, f64)> = sentences.iter().enumerate().map(|(i, s)| {
+        let wc = s.split_whitespace().count().max(1);
+        let score: usize = s.split_whitespace().map(|w| {
+            let w = w.to_lowercase().trim_matches(|c: char| !c.is_alphabetic()).to_string();
+            freq.get(&w).copied().unwrap_or(0)
+        }).sum();
+        (i, score as f64 / wc as f64)
+    }).collect();
+
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut top_n: Vec<usize> = scored.iter().take(n).map(|(i, _)| *i).collect();
+    top_n.sort_unstable();
+    top_n.iter().map(|&i| format!("{}.", sentences[i])).collect()
+}
+
+fn chunk_by_sentences(text: &str, max_chars: usize) -> Vec<String> {
+    let mut chunks: Vec<String> = Vec::new();
+    let mut current = String::new();
+
+    for sentence in text.split(". ") {
+        let candidate = if current.is_empty() {
+            sentence.to_string()
+        } else {
+            format!("{}. {}", current, sentence)
+        };
+
+        if candidate.len() > max_chars && !current.is_empty() {
+            chunks.push(current.trim().to_string());
+            current = sentence.to_string();
+        } else {
+            current = candidate;
+        }
+    }
+    if !current.is_empty() { chunks.push(current.trim().to_string()); }
+    chunks
+}
+
+/// Extract hostname from a URL string without regex.
+fn hostname_from_url(url: &str) -> String {
+    // Find "://" then take up to the next "/" or end
+    if let Some(after_scheme) = url.find("://").map(|i| &url[i + 3..]) {
+        let host_part = after_scheme.split('/').next().unwrap_or("");
+        // Strip port and userinfo
+        let host = host_part.split('@').last().unwrap_or(host_part);
+        let host = host.split(':').next().unwrap_or(host);
+        host.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Format a number with thousands separators (e.g. 12345 → "12,345").
+fn format_number(n: usize) -> String {
+    let s = n.to_string();
+    let mut result = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 { result.push(','); }
+        result.push(ch);
+    }
+    result.chars().rev().collect()
+}
+
+fn escape_html_inner(s: &str) -> String {
+    s.replace('&', "&amp;")
+     .replace('<', "&lt;")
+     .replace('>', "&gt;")
+     .replace('"', "&quot;")
+}
+
+/// Apply inline Markdown formatting to a single line (bold, italic, code).
+fn inline_format(s: &str) -> String {
+    let s = escape_html_inner(s);
+    // Bold: **text** or __text__
+    let s = replace_delimited(&s, "**", "<strong>", "</strong>");
+    let s = replace_delimited(&s, "__", "<strong>", "</strong>");
+    // Italic: *text* or _text_
+    let s = replace_delimited(&s, "*", "<em>", "</em>");
+    let s = replace_delimited(&s, "_", "<em>", "</em>");
+    // Inline code: `code`
+    replace_delimited(&s, "`", "<code>", "</code>")
+}
+
+/// Replace matched pairs of `delim` with open/close HTML tags.
+fn replace_delimited(s: &str, delim: &str, open: &str, close: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    let mut rest = s;
+    let mut open_next = true;
+    while let Some(pos) = rest.find(delim) {
+        result.push_str(&rest[..pos]);
+        result.push_str(if open_next { open } else { close });
+        rest = &rest[pos + delim.len()..];
+        open_next = !open_next;
+    }
+    result.push_str(rest);
+    result
+}
+
+fn close_open(html: &mut String, in_ul: &mut bool, in_ol: &mut bool, in_p: &mut bool) {
+    if *in_ul { html.push_str("</ul>"); *in_ul = false; }
+    if *in_ol { html.push_str("</ol>"); *in_ol = false; }
+    if *in_p  { html.push_str("</p>");  *in_p  = false; }
+}
+
+fn stop_words_set() -> std::collections::HashSet<&'static str> {
+    [
+        "the","a","an","and","or","but","in","on","at","to","for","of","with","by",
+        "from","as","is","was","are","were","be","been","being","have","has","had",
+        "do","does","did","will","would","could","should","may","might","shall","can",
+        "it","its","this","that","these","those","he","she","they","we","you","i",
+        "me","him","her","us","them","my","your","his","their","our","what","which",
+        "who","when","where","how","if","not","no","so","up","out","about","into",
+        "than","then","also","more","just","over","after","before","such","each",
+    ].iter().copied().collect()
+}
+
+// ============================================================================
+// Tests
+// ============================================================================
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_clean_text_normalises_whitespace() {
+        let cleaned = clean_and_normalize("Hello   world\n\n\n\nFoo");
+        assert!(!cleaned.contains("   "));
+        assert!(cleaned.contains("Hello world"));
+    }
+
+    #[test]
+    fn test_word_count() {
+        assert_eq!(count_words("one two three"), 3);
+        assert_eq!(count_words("  spaces  everywhere  "), 2);
+    }
+
+    #[test]
+    fn test_reading_time() {
+        let text = "word ".repeat(238);
+        let rt   = text.split_whitespace().count() as f32 / 238.0;
+        assert!((rt - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_chunk_by_sentences() {
+        let chunks = chunk_by_sentences(
+            "First sentence. Second sentence. Third sentence.", 30
+        );
+        assert!(!chunks.is_empty());
+        for chunk in &chunks { assert!(chunk.len() <= 40); }
+    }
+
+    #[test]
+    fn test_extract_key_sentences() {
+        let text = "The quick brown fox jumps over the lazy dog. \
+            Rust is a systems programming language focused on safety. \
+            WebAssembly enables high performance in browsers. \
+            This sentence talks about fox and dog again. \
+            Programming with Rust and WebAssembly is powerful.";
+        assert!(extract_key_sentences(text, 3).len() <= 3);
+    }
+
+    #[test]
+    fn test_hostname_from_url() {
+        assert_eq!(hostname_from_url("https://www.example.com/path?q=1"), "www.example.com");
+        assert_eq!(hostname_from_url("https://example.com:8080/"),        "example.com");
+        assert_eq!(hostname_from_url("not-a-url"),                        "");
+    }
+
+    #[test]
+    fn test_escape_html() {
+        // Single quotes are safe in HTML text content — no escaping needed there.
+        assert_eq!(escape_html_inner("<script>alert('xss')</script>"),
+                   "&lt;script&gt;alert('xss')&lt;/script&gt;");
+        // But escape_attr should escape single quotes for attribute safety.
+        let attr_result = escape_attr("say 'hello' & <bye>");
+        assert!(attr_result.contains("&#39;"));
+        assert!(attr_result.contains("&amp;"));
+        assert!(attr_result.contains("&lt;"));
+    }
+
+    #[test]
+    fn test_validate_api_key() {
+        let ok:  KeyValidation = serde_json::from_str(&validate_api_key("sk-abcdefghijklmnopqrstuvwx")).unwrap();
+        let bad: KeyValidation = serde_json::from_str(&validate_api_key("not-a-key")).unwrap();
+        assert!(ok.valid);
+        assert!(!bad.valid);
+        assert!(!bad.error.is_empty());
+    }
+
+    #[test]
+    fn test_markdown_to_html_basic() {
+        let md  = "**Bold** and *italic*\n\n- item one\n- item two";
+        let out = markdown_to_html(md);
+        assert!(out.contains("<strong>Bold</strong>"));
+        assert!(out.contains("<em>italic</em>"));
+        assert!(out.contains("<ul>"));
+        assert!(out.contains("<li>item one</li>"));
+    }
+
+    #[test]
+    fn test_extract_text_from_html() {
+        let html = r#"<html><body>
+            <nav>Skip me</nav>
+            <article><p>Hello world.</p><p>Rust is great.</p></article>
+            <script>evil()</script>
+        </body></html>"#;
+        let text = extract_text_from_html(html);
+        assert!(text.contains("Hello world"));
+        assert!(text.contains("Rust is great"));
+        assert!(!text.contains("evil()"));
+        assert!(!text.contains("Skip me"));
+    }
+
+    #[test]
+    fn test_extract_links_from_html() {
+        let html = concat!(
+            "<html><body>",
+            r#"<a href="/about">About</a>"#,
+            r#"<a href="https://external.com/page">External</a>"#,
+            r##"<a href="#">Anchor only</a>"##,
+            "</body></html>"
+        );
+        let json = extract_links_from_html(html, "https://mysite.com");
+        let links: Vec<SourceLink> = serde_json::from_str(&json).unwrap();
+        assert_eq!(links.len(), 2);
+        assert!(links.iter().any(|l| l.text == "About"));
+        assert!(links.iter().any(|l| l.url.contains("external.com")));
+        assert!(!links.iter().any(|l| l.text == "Anchor only"));
+    }
+
+    #[test]
+    fn test_format_number() {
+        assert_eq!(format_number(1234567), "1,234,567");
+        assert_eq!(format_number(999),     "999");
+        assert_eq!(format_number(0),       "0");
+    }
+
+    #[test]
+    fn test_render_meta_html() {
+        let out = render_meta_html(1500, 6.3, "https://example.com");
+        assert!(out.contains("1,500 words"));
+        assert!(out.contains("6 min read"));
+        assert!(out.contains("example.com"));
+    }
+}

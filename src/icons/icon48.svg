@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <!-- Background -->
+  <rect width="48" height="48" rx="10" fill="#1a1a2e"/>
+  <!-- Book pages -->
+  <rect x="10" y="12" width="12" height="24" rx="2" fill="#6c63ff"/>
+  <rect x="26" y="12" width="12" height="24" rx="2" fill="#8b83ff"/>
+  <!-- Spine -->
+  <rect x="21" y="11" width="6" height="26" rx="1" fill="#fff" opacity="0.15"/>
+  <!-- Lines on pages -->
+  <rect x="12" y="18" width="8" height="1.5" rx="1" fill="#fff" opacity="0.5"/>
+  <rect x="12" y="22" width="6" height="1.5" rx="1" fill="#fff" opacity="0.5"/>
+  <rect x="12" y="26" width="8" height="1.5" rx="1" fill="#fff" opacity="0.5"/>
+  <rect x="28" y="18" width="8" height="1.5" rx="1" fill="#fff" opacity="0.5"/>
+  <rect x="28" y="22" width="6" height="1.5" rx="1" fill="#fff" opacity="0.5"/>
+  <rect x="28" y="26" width="8" height="1.5" rx="1" fill="#fff" opacity="0.5"/>
+</svg>

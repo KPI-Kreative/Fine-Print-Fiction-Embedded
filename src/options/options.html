@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fine Print Fiction – Settings</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>📖 Fine Print Fiction</h1>
+      <p class="subtitle">Settings</p>
+    </header>
+
+    <section class="card">
+      <h2>OpenAI API Key</h2>
+      <p class="hint">
+        Required for AI-powered summaries. Your key is stored locally in your browser and
+        never sent anywhere except directly to OpenAI.
+        <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Get a key →</a>
+      </p>
+      <div class="field">
+        <label for="api-key">API Key</label>
+        <div class="input-row">
+          <input
+            type="password"
+            id="api-key"
+            placeholder="sk-…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="btn-toggle-key" class="btn btn-ghost" type="button" aria-label="Show/hide key">👁</button>
+        </div>
+      </div>
+      <button id="btn-save" class="btn btn-primary">Save</button>
+      <p id="save-status" class="save-status" hidden></p>
+    </section>
+
+    <section class="card">
+      <h2>Model</h2>
+      <p class="hint">The OpenAI model used for summarization.</p>
+      <div class="field">
+        <label for="model-select">Model</label>
+        <select id="model-select">
+          <option value="gpt-4o-mini">gpt-4o-mini (fast, cheap – recommended)</option>
+          <option value="gpt-4o">gpt-4o (more capable)</option>
+          <option value="gpt-3.5-turbo">gpt-3.5-turbo (legacy)</option>
+        </select>
+      </div>
+      <button id="btn-save-model" class="btn btn-primary">Save</button>
+      <p id="model-status" class="save-status" hidden></p>
+    </section>
+
+    <section class="card">
+      <h2>About</h2>
+      <p class="hint">
+        Fine Print Fiction v1.0.0 — Built with Rust + WebAssembly and JavaScript.<br/>
+        Text processing runs locally via a WASM engine compiled from Rust.
+        AI summarization uses OpenAI's API.
+      </p>
+    </section>
+  </div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>
