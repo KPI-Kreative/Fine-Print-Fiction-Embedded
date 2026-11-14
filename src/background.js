@@ -1,79 +1,185 @@
 /**
- * background.js – Service worker (Manifest V3)
+ * background.js – Service worker (Chromium) / background script (Firefox).
  *
- * Responsibilities:
- *  - Open the side panel when the toolbar icon is clicked
- *  - Relay messages between content scripts and the side panel
- *  - Call the OpenAI API (avoids CORS issues from content scripts)
+ * Supports:
+ *   - Regular web pages  (via content script)
+ *   - PDF files          (fetched & parsed here using PDF.js)
+ *
+ * AI providers:
+ *   - Google Gemini  (free tier)
+ *   - Groq           (free tier)
+ *   - OpenAI         (paid / free trial)
  */
 
-// Open the side panel on toolbar icon click
-chrome.action.onClicked.addListener((tab) => {
-  chrome.sidePanel.open({ tabId: tab.id });
-});
+// ── Panel strategy ────────────────────────────────────────────────────────
+function panelStrategy() {
+  if (typeof chrome !== "undefined" && chrome.sidePanel?.open) return "sidePanel";
+  if (typeof browser !== "undefined" && browser.sidebarAction?.open) return "sidebarAction";
+  return "overlay";
+}
 
-// -------------------------------------------------------------------------
-// Message router
-// -------------------------------------------------------------------------
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+async function openPanel(tabId) {
+  const strategy = panelStrategy();
+  if (strategy === "sidePanel") { await chrome.sidePanel.open({ tabId }); return; }
+  if (strategy === "sidebarAction") { await browser.sidebarAction.open(); return; }
+  const panelUrl = chrome.runtime.getURL("src/sidepanel/sidepanel.html");
+  try {
+    await sendTabMessage(tabId, { type: "TOGGLE_SPLIT", payload: { sidepanelUrl: panelUrl } });
+  } catch { chrome.tabs.create({ url: panelUrl }); }
+}
+
+function sendTabMessage(tabId, msg) {
+  return new Promise((resolve, reject) => {
+    chrome.tabs.sendMessage(tabId, msg, (response) => {
+      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+      else resolve(response);
+    });
+  });
+}
+
+// ── Toolbar click ─────────────────────────────────────────────────────────
+chrome.action.onClicked.addListener((tab) => openPanel(tab.id));
+
+// ── Message router ────────────────────────────────────────────────────────
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   switch (message.type) {
+
     case "SUMMARIZE_PAGE":
       handleSummarize(message.payload, sendResponse);
-      return true; // keep channel open for async response
+      return true;
 
-    case "GET_API_KEY":
-      chrome.storage.sync.get("openai_api_key", (data) => {
-        sendResponse({ apiKey: data.openai_api_key || "" });
+    case "GET_API_CONFIG":
+      chrome.storage.sync.get(["ai_provider", "api_key", "ai_model"], (data) => {
+        sendResponse({
+          provider: data.ai_provider || "gemini",
+          apiKey:   data.api_key    || "",
+          model:    data.ai_model   || "",
+        });
       });
       return true;
 
-    default:
-      break;
+    case "EXTRACT_PDF":
+      extractPdfViaOffscreen(message.payload.url, sendResponse);
+      return true;
+
+    default: break;
   }
 });
 
-// -------------------------------------------------------------------------
-// Summarization via OpenAI Chat Completions
-// -------------------------------------------------------------------------
-async function handleSummarize({ promptText, system, user, apiKey }, sendResponse) {
+// ── PDF extraction via offscreen document ─────────────────────────────────
+// Service workers cannot use dynamic import() so PDF.js runs in a hidden
+// offscreen page instead. We create it on demand and close it when done.
+async function extractPdfViaOffscreen(pdfUrl, sendResponse) {
+  const offscreenUrl = chrome.runtime.getURL("src/offscreen/offscreen.html");
+
+  // Create the offscreen document if it doesn't already exist
+  const existing = await chrome.offscreen.hasDocument?.() ?? false;
+  if (!existing) {
+    try {
+      await chrome.offscreen.createDocument({
+        url: offscreenUrl,
+        reasons: ["WORKERS"],
+        justification: "Run PDF.js to extract text from PDF files",
+      });
+    } catch (e) {
+      // Already exists — that's fine
+      if (!e.message?.includes("already")) {
+        sendResponse({ error: `Could not create offscreen document: ${e.message}` });
+        return;
+      }
+    }
+  }
+
+  // Give the offscreen page a moment to initialise its message listener
+  await new Promise(r => setTimeout(r, 200));
+
+  // Ask the offscreen page to do the extraction
+  chrome.runtime.sendMessage(
+    { type: "EXTRACT_PDF_OFFSCREEN", payload: { url: pdfUrl } },
+    (result) => {
+      // Close the offscreen document to free resources
+      chrome.offscreen.closeDocument?.().catch(() => {});
+      sendResponse(result ?? { error: "No response from offscreen document" });
+    }
+  );
+}
+
+// ── AI summarization dispatcher ───────────────────────────────────────────
+async function handleSummarize({ system, user, provider, apiKey, model }, sendResponse) {
   if (!apiKey) {
-    sendResponse({ error: "No API key configured. Open the extension options to add one." });
+    sendResponse({ error: "No API key configured. Open ⚙ Settings to add one." });
     return;
   }
-
-  // Read user-preferred model (default gpt-4o-mini)
-  const { openai_model: model = "gpt-4o-mini" } = await chrome.storage.sync.get("openai_model");
-
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: system },
-          { role: "user",   content: user   },
-        ],
-        max_tokens: 1024,
-        temperature: 0.3,
-      }),
-    });
-
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      sendResponse({
-        error: `OpenAI error ${response.status}: ${err?.error?.message || response.statusText}`,
-      });
-      return;
-    }
-
-    const data = await response.json();
-    const summary = data.choices?.[0]?.message?.content ?? "";
+    let summary;
+    if (provider === "gemini")       summary = await callGemini(system, user, apiKey, model);
+    else if (provider === "groq")    summary = await callGroq(system, user, apiKey, model);
+    else                             summary = await callOpenAI(system, user, apiKey, model);
     sendResponse({ summary });
   } catch (err) {
-    sendResponse({ error: `Network error: ${err.message}` });
+    sendResponse({ error: err.message });
   }
+}
+
+// ── Google Gemini ─────────────────────────────────────────────────────────
+async function callGemini(system, user, apiKey, model) {
+  const m   = model || "gemini-2.0-flash";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: user }] }],
+      generationConfig: { maxOutputTokens: 1024, temperature: 0.3 },
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`Gemini error ${res.status}: ${err?.error?.message || res.statusText}`);
+  }
+  const data = await res.json();
+  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+}
+
+// ── Groq ──────────────────────────────────────────────────────────────────
+async function callGroq(system, user, apiKey, model) {
+  const m   = model || "llama-3.1-8b-instant";
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model: m,
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      max_tokens: 1024,
+      temperature: 0.3,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`Groq error ${res.status}: ${err?.error?.message || res.statusText}`);
+  }
+  const data = await res.json();
+  return data.choices?.[0]?.message?.content ?? "";
+}
+
+// ── OpenAI ────────────────────────────────────────────────────────────────
+async function callOpenAI(system, user, apiKey, model) {
+  const m   = model || "gpt-4o-mini";
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model: m,
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      max_tokens: 1024,
+      temperature: 0.3,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`OpenAI error ${res.status}: ${err?.error?.message || res.statusText}`);
+  }
+  const data = await res.json();
+  return data.choices?.[0]?.message?.content ?? "";
 }

@@ -148,3 +148,65 @@ select {
   font-weight: 600;
 }
 .save-status.error { color: #dc2626; }
+
+/* ── Provider instructions card ─────────────────────────────────────────── */
+.instructions-card {
+  border-left: 4px solid var(--brand);
+  background: #f5f4ff;
+}
+
+.instructions-card h2 {
+  font-size: 14px;
+}
+
+.steps {
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.steps li {
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.6;
+}
+
+.steps a {
+  color: var(--brand);
+  font-weight: 600;
+  text-decoration: none;
+}
+.steps a:hover { text-decoration: underline; }
+
+.steps code {
+  background: #e8e8f5;
+  color: var(--brand-dark);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: monospace;
+}
+
+.success-hint {
+  color: #16a34a !important;
+  font-weight: 600;
+}
+
+.warning-hint {
+  color: #b45309 !important;
+}
+
+.warning-hint code {
+  background: #fef3c7;
+  color: #92400e;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: monospace;
+}
+
+#key-placeholder-hint {
+  color: var(--text-muted);
+  font-style: italic;
+}

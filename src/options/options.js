@@ -1,59 +1,108 @@
 /**
- * options.js – Settings page logic.
- *
- * Thin browser-API glue only.  Validation logic lives in the Rust/WASM engine
- * via validate_api_key().
+ * options.js – Settings page.
+ * Supports Google Gemini (free), Groq (free), and OpenAI (paid).
  */
 
-import init, { validate_api_key } from "../wasm/fine_print_engine.js";
+import { initSync, validate_api_key } from "../wasm/fine_print_engine.js";
 
-const apiKeyInput  = document.getElementById("api-key");
-const btnToggleKey = document.getElementById("btn-toggle-key");
-const btnSave      = document.getElementById("btn-save");
-const saveStatus   = document.getElementById("save-status");
-
-const modelSelect  = document.getElementById("model-select");
-const btnSaveModel = document.getElementById("btn-save-model");
-const modelStatus  = document.getElementById("model-status");
-
-// ── Boot ──────────────────────────────────────────────────────────────────
+// ── Boot: load WASM ───────────────────────────────────────────────────────
 (async () => {
-  await init();
+  const wasmUrl    = chrome.runtime.getURL("src/wasm/fine_print_engine_bg.wasm");
+  const response   = await fetch(wasmUrl);
+  const wasmBuffer = await response.arrayBuffer();
+  const wasmModule = new WebAssembly.Module(wasmBuffer);
+  initSync({ module: wasmModule });
 
-  // Load saved values
-  chrome.storage.sync.get(["openai_api_key", "openai_model"], (data) => {
-    if (data.openai_api_key) apiKeyInput.value = data.openai_api_key;
-    if (data.openai_model)   modelSelect.value = data.openai_model;
+  // Load saved settings
+  chrome.storage.sync.get(["ai_provider", "api_key", "ai_model"], (data) => {
+    const provider = data.ai_provider || "gemini";
+    providerSelect.value = provider;
+    if (data.api_key)  apiKeyInput.value = data.api_key;
+    if (data.ai_model) setModelValue(provider, data.ai_model);
+    updateProviderUI(provider);
   });
 })();
 
+// ── DOM refs ──────────────────────────────────────────────────────────────
+const providerSelect = document.getElementById("provider-select");
+const apiKeyInput    = document.getElementById("api-key");
+const btnToggleKey   = document.getElementById("btn-toggle-key");
+const btnSave        = document.getElementById("btn-save");
+const saveStatus     = document.getElementById("save-status");
+const btnSaveModel   = document.getElementById("btn-save-model");
+const modelStatus    = document.getElementById("model-status");
+
+// ── Provider switch — show/hide relevant hints and model dropdowns ─────────
+providerSelect.addEventListener("change", () => {
+  updateProviderUI(providerSelect.value);
+});
+
+function updateProviderUI(provider) {
+  // Instruction cards
+  document.querySelectorAll(".provider-instructions").forEach(el => el.hidden = true);
+  const instructions = document.getElementById(`instructions-${provider}`);
+  if (instructions) instructions.hidden = false;
+
+  // Hide the placeholder hint once a provider is selected
+  document.getElementById("key-placeholder-hint").hidden = true;
+
+  // Model dropdowns
+  document.querySelectorAll("[id^='model-field-']").forEach(el => el.hidden = true);
+  const modelField = document.getElementById(`model-field-${provider}`);
+  if (modelField) modelField.hidden = false;
+}
+
+function getModelValue(provider) {
+  const el = document.getElementById(`model-${provider}`);
+  return el ? el.value : "";
+}
+
+function setModelValue(provider, value) {
+  const el = document.getElementById(`model-${provider}`);
+  if (el) el.value = value;
+}
+
 // ── Toggle key visibility ─────────────────────────────────────────────────
 btnToggleKey.addEventListener("click", () => {
-  const hidden       = apiKeyInput.type === "password";
-  apiKeyInput.type   = hidden ? "text" : "password";
+  const hidden = apiKeyInput.type === "password";
+  apiKeyInput.type = hidden ? "text" : "password";
   btnToggleKey.textContent = hidden ? "🙈" : "👁";
 });
 
-// ── Save API key — validation done in Rust ────────────────────────────────
+// ── Save API key + provider ───────────────────────────────────────────────
 btnSave.addEventListener("click", () => {
-  const key        = apiKeyInput.value.trim();
-  const validation = JSON.parse(validate_api_key(key)); // ← Rust
+  const key      = apiKeyInput.value.trim();
+  const provider = providerSelect.value;
 
-  if (!validation.valid) {
-    showStatus(saveStatus, validation.error, true);
+  // Gemini keys start with "AIza", Groq with "gsk_", OpenAI with "sk-"
+  // Use the Rust validator for OpenAI; do a simple length check for others
+  if (!key) {
+    showStatus(saveStatus, "Please enter an API key.", true);
     return;
   }
 
-  chrome.storage.sync.set({ openai_api_key: key }, () => {
-    showStatus(saveStatus, "✓ API key saved.");
+  if (provider === "openai") {
+    const result = JSON.parse(validate_api_key(key));
+    if (!result.valid) {
+      showStatus(saveStatus, result.error, true);
+      return;
+    }
+  } else if (key.length < 10) {
+    showStatus(saveStatus, "Key looks too short — double-check it.", true);
+    return;
+  }
+
+  chrome.storage.sync.set({ ai_provider: provider, api_key: key }, () => {
+    showStatus(saveStatus, `✓ Saved. Using ${providerSelect.options[providerSelect.selectedIndex].text.split("—")[0].trim()}.`);
   });
 });
 
 // ── Save model ────────────────────────────────────────────────────────────
 btnSaveModel.addEventListener("click", () => {
-  const model = modelSelect.value;
-  chrome.storage.sync.set({ openai_model: model }, () => {
-    showStatus(modelStatus, `✓ Model set to ${model}.`);
+  const provider = providerSelect.value;
+  const model    = getModelValue(provider);
+  chrome.storage.sync.set({ ai_model: model }, () => {
+    showStatus(modelStatus, `✓ Model saved.`);
   });
 });
 
@@ -62,5 +111,5 @@ function showStatus(el, msg, isError = false) {
   el.textContent = msg;
   el.classList.toggle("error", isError);
   el.hidden = false;
-  setTimeout(() => { el.hidden = true; }, 3000);
+  setTimeout(() => { el.hidden = true; }, 3500);
 }

@@ -171,6 +171,22 @@ test result: ok. 13 passed; 0 failed
 
 ---
 
+## Browser Compatibility
+
+| Feature | Chrome / Edge / Brave | Firefox | Safari |
+|---|---|---|---|
+| AI Summary | ✅ | ✅ | ✅ |
+| Side Panel (native) | ✅ `chrome.sidePanel` | ✅ `sidebarAction` | ⚠️ overlay fallback |
+| Split-screen overlay | ✅ | ✅ | ✅ |
+| WASM engine | ✅ | ✅ | ✅ |
+| Settings page | ✅ | ✅ | ✅ |
+
+The extension uses a runtime strategy selector (`src/browser.js`) to pick the right panel API automatically — no separate builds needed.
+
+- **Chrome / Edge / Brave**: Uses the native Side Panel (`chrome.sidePanel`)
+- **Firefox**: Uses the browser Sidebar (`sidebarAction`) — panel opens in Firefox's built-in sidebar
+- **Safari**: No sidebar API available; the summary panel is injected as a split-screen overlay directly into the page
+
 ## Install the Extension
 
 ### Chrome / Edge / Brave
@@ -183,12 +199,23 @@ test result: ok. 13 passed; 0 failed
 
 ### Firefox
 
-Firefox does not yet support the Chrome Side Panel API. You can still load it temporarily:
-
 1. Navigate to `about:debugging#/runtime/this-firefox`
 2. Click **Load Temporary Add-on**
 3. Select `manifest.json` from the project root
-4. The popup and options page will work; the side panel opens in a new tab
+4. The 📖 icon appears in the toolbar
+5. Click it — the summary panel opens in Firefox's native sidebar
+
+To install permanently (not just temporary), the extension needs to be signed by Mozilla. For development, the temporary add-on approach above is the fastest option.
+
+### Safari
+
+Safari requires extensions to be packaged as a native macOS app using Xcode:
+
+1. Install Xcode from the Mac App Store
+2. Run: `xcrun safari-web-extension-converter /path/to/Fine-Print-Fiction-Embedded`
+3. Build and run the generated Xcode project
+4. Enable the extension in Safari → Settings → Extensions
+5. The summary panel opens as an overlay split-screen (Safari has no sidebar API)
 
 ---
 

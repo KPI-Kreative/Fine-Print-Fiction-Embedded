@@ -13,51 +13,141 @@
       <p class="subtitle">Settings</p>
     </header>
 
+    <!-- ── Provider picker ───────────────────────────────────────────────── -->
     <section class="card">
-      <h2>OpenAI API Key</h2>
-      <p class="hint">
-        Required for AI-powered summaries. Your key is stored locally in your browser and
-        never sent anywhere except directly to OpenAI.
-        <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Get a key →</a>
-      </p>
+      <h2>AI Provider</h2>
+      <p class="hint">Choose which AI service to use for summaries. Gemini is free with no credit card.</p>
+      <div class="field">
+        <label for="provider-select">Provider</label>
+        <select id="provider-select">
+          <option value="gemini">Google Gemini — free tier (recommended)</option>
+          <option value="groq">Groq — free tier, open-source models</option>
+          <option value="openai">OpenAI — paid / free trial credit</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- ── Step-by-step instructions per provider ────────────────────────── -->
+
+    <section class="card instructions-card provider-instructions" id="instructions-gemini">
+      <h2>🔑 How to get a free Gemini API key</h2>
+      <ol class="steps">
+        <li>
+          Click this link to open Google AI Studio:<br/>
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">
+            aistudio.google.com/apikey →
+          </a>
+        </li>
+        <li>Sign in with any <strong>Google account</strong> (Gmail works).</li>
+        <li>Click <strong>"Create API key"</strong>.</li>
+        <li>Select <strong>"Create API key in new project"</strong>.</li>
+        <li>Copy the key that appears — it starts with <code>AIza</code>.</li>
+        <li>Paste it into the API Key field below and click <strong>Save</strong>.</li>
+      </ol>
+      <p class="hint success-hint">✅ Free tier: 1,500 requests/day, 15 requests/minute. No credit card needed.</p>
+    </section>
+
+    <section class="card instructions-card provider-instructions" id="instructions-groq" hidden>
+      <h2>🔑 How to get a free Groq API key</h2>
+      <ol class="steps">
+        <li>
+          Click this link to open the Groq console:<br/>
+          <a href="https://console.groq.com/keys" target="_blank" rel="noopener">
+            console.groq.com/keys →
+          </a>
+        </li>
+        <li>Click <strong>"Sign Up"</strong> and create a free account (email or Google).</li>
+        <li>Once logged in, click <strong>"Create API Key"</strong>.</li>
+        <li>Give it any name (e.g. "Fine Print Fiction").</li>
+        <li>Copy the key — it starts with <code>gsk_</code>.</li>
+        <li>Paste it into the API Key field below and click <strong>Save</strong>.</li>
+      </ol>
+      <p class="hint success-hint">✅ Free tier: 30 requests/minute. Runs fast open-source models (Llama 3). No credit card needed.</p>
+    </section>
+
+    <section class="card instructions-card provider-instructions" id="instructions-openai" hidden>
+      <h2>🔑 How to get an OpenAI API key</h2>
+      <ol class="steps">
+        <li>
+          Click this link to open the OpenAI API keys page:<br/>
+          <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">
+            platform.openai.com/api-keys →
+          </a>
+        </li>
+        <li>Sign up or log in to your OpenAI account.</li>
+        <li>Click <strong>"Create new secret key"</strong>.</li>
+        <li>Give it a name and click <strong>"Create secret key"</strong>.</li>
+        <li>Copy the key immediately — it starts with <code>sk-</code> and is only shown once.</li>
+        <li>Paste it into the API Key field below and click <strong>Save</strong>.</li>
+      </ol>
+      <p class="hint warning-hint">⚠️ OpenAI gives new accounts $5 free credit. After that it's pay-as-you-go. <code>gpt-4o-mini</code> costs ~$0.15 per million tokens — very cheap for summaries.</p>
+    </section>
+
+    <!-- ── API key input ──────────────────────────────────────────────────── -->
+    <section class="card">
+      <h2>API Key</h2>
+      <p class="hint" id="key-placeholder-hint">Select a provider above to see instructions.</p>
       <div class="field">
         <label for="api-key">API Key</label>
         <div class="input-row">
           <input
             type="password"
             id="api-key"
-            placeholder="sk-…"
+            placeholder="Paste your key here…"
             autocomplete="off"
             spellcheck="false"
           />
-          <button id="btn-toggle-key" class="btn btn-ghost" type="button" aria-label="Show/hide key">👁</button>
+          <button id="btn-toggle-key" class="btn btn-ghost" type="button"
+            aria-label="Show/hide key">👁</button>
         </div>
       </div>
       <button id="btn-save" class="btn btn-primary">Save</button>
       <p id="save-status" class="save-status" hidden></p>
     </section>
 
+    <!-- ── Model picker ───────────────────────────────────────────────────── -->
     <section class="card">
       <h2>Model</h2>
-      <p class="hint">The OpenAI model used for summarization.</p>
-      <div class="field">
-        <label for="model-select">Model</label>
-        <select id="model-select">
-          <option value="gpt-4o-mini">gpt-4o-mini (fast, cheap – recommended)</option>
-          <option value="gpt-4o">gpt-4o (more capable)</option>
+      <p class="hint">The specific model used for summarization.</p>
+
+      <div class="field" id="model-field-gemini">
+        <label for="model-gemini">Gemini model</label>
+        <select id="model-gemini">
+          <option value="gemini-2.0-flash">gemini-2.0-flash (fastest, free)</option>
+          <option value="gemini-1.5-flash">gemini-1.5-flash (free)</option>
+          <option value="gemini-1.5-pro">gemini-1.5-pro (more capable)</option>
+        </select>
+      </div>
+
+      <div class="field" id="model-field-groq" hidden>
+        <label for="model-groq">Groq model</label>
+        <select id="model-groq">
+          <option value="llama-3.1-8b-instant">llama-3.1-8b-instant (fastest, free)</option>
+          <option value="llama3-70b-8192">llama3-70b-8192 (more capable, free)</option>
+          <option value="mixtral-8x7b-32768">mixtral-8x7b-32768 (free)</option>
+        </select>
+      </div>
+
+      <div class="field" id="model-field-openai" hidden>
+        <label for="model-openai">OpenAI model</label>
+        <select id="model-openai">
+          <option value="gpt-4o-mini">gpt-4o-mini (cheap, fast)</option>
+          <option value="gpt-4o">gpt-4o (most capable)</option>
           <option value="gpt-3.5-turbo">gpt-3.5-turbo (legacy)</option>
         </select>
       </div>
+
       <button id="btn-save-model" class="btn btn-primary">Save</button>
       <p id="model-status" class="save-status" hidden></p>
     </section>
 
+    <!-- ── About ──────────────────────────────────────────────────────────── -->
     <section class="card">
       <h2>About</h2>
       <p class="hint">
-        Fine Print Fiction v1.0.0 — Built with Rust + WebAssembly and JavaScript.<br/>
-        Text processing runs locally via a WASM engine compiled from Rust.
-        AI summarization uses OpenAI's API.
+        Fine Print Fiction v1.0.0 — Built with Rust + WebAssembly.<br/>
+        Text processing runs locally via WASM. AI summarization uses your chosen provider.<br/>
+        Your API key is stored only in your browser and sent directly to the provider.
       </p>
     </section>
   </div>

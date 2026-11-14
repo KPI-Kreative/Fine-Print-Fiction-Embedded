@@ -3,19 +3,22 @@
   "name": "Fine Print Fiction",
   "version": "1.0.0",
   "description": "Read any page, get an AI summary, and view them side-by-side.",
+
   "permissions": [
     "activeTab",
     "storage",
     "scripting",
-    "sidePanel"
+    "sidePanel",
+    "offscreen"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
+
   "background": {
-    "service_worker": "src/background.js",
-    "type": "module"
+    "service_worker": "src/background.js"
   },
+
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
@@ -23,22 +26,45 @@
       "run_at": "document_idle"
     }
   ],
+
   "action": {
     "default_popup": "src/popup/popup.html",
     "default_icon": {
-      "16": "src/icons/icon16.svg",
-      "48": "src/icons/icon48.svg",
+      "16":  "src/icons/icon16.svg",
+      "48":  "src/icons/icon48.svg",
       "128": "src/icons/icon128.svg"
     },
     "default_title": "Fine Print Fiction – Summarize this page"
   },
+
   "side_panel": {
     "default_path": "src/sidepanel/sidepanel.html"
   },
+
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "src/wasm/fine_print_engine_bg.wasm",
+        "src/wasm/fine_print_engine.js",
+        "src/sidepanel/sidepanel.html",
+        "src/lib/pdf.min.mjs",
+        "src/lib/pdf.worker.min.mjs",
+        "src/offscreen/offscreen.html",
+        "src/offscreen/offscreen.js"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ],
+
   "options_page": "src/options/options.html",
+
   "icons": {
-    "16": "src/icons/icon16.svg",
-    "48": "src/icons/icon48.svg",
+    "16":  "src/icons/icon16.svg",
+    "48":  "src/icons/icon48.svg",
     "128": "src/icons/icon128.svg"
   }
 }
