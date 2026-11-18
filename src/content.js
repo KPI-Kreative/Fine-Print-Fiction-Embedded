@@ -28,12 +28,24 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 // ── Split-screen overlay ──────────────────────────────────────────────────
 const OVERLAY_ID = "fpf-split-overlay";
+const EXTENSION_ORIGIN = new URL(chrome.runtime.getURL("")).origin;
+
+function closeSplitScreen() {
+  document.getElementById(OVERLAY_ID)?.remove();
+  document.body.style.marginLeft = "";
+}
+
+// The panel's ✕ button (inside the overlay iframe) posts this message.
+// Only accept it from our own extension's pages.
+window.addEventListener("message", (event) => {
+  if (event.origin !== EXTENSION_ORIGIN) return;
+  if (event.data?.type === "FPF_CLOSE_OVERLAY") closeSplitScreen();
+});
 
 function toggleSplitScreen(sidepanelUrl) {
   const existing = document.getElementById(OVERLAY_ID);
   if (existing) {
-    existing.remove();
-    document.body.style.marginLeft = "";
+    closeSplitScreen();
     return;
   }
 
@@ -71,8 +83,5 @@ function toggleSplitScreen(sidepanelUrl) {
   overlay.appendChild(iframe);
   document.documentElement.appendChild(overlay);
 
-  document.getElementById("fpf-close-btn").addEventListener("click", () => {
-    overlay.remove();
-    document.body.style.marginLeft = "";
-  });
+  document.getElementById("fpf-close-btn").addEventListener("click", closeSplitScreen);
 }

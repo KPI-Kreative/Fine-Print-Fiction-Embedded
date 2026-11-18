@@ -13,12 +13,10 @@
  * JavaScript here only: browser API calls, DOM writes, event wiring.
  */
 
-import { initSync,
-  build_summary_result_from_html,
-  build_llm_prompt,
-  render_summary_html,
-  render_meta_html,
-} from "../wasm/fine_print_engine.js";
+// Loaded dynamically (not a static import) so a missing src/wasm build shows an
+// error in the panel instead of silently disabling every button.
+let initSync, build_summary_result_from_html, build_llm_prompt,
+    render_summary_html, render_meta_html;
 
 // ── DOM refs ──────────────────────────────────────────────────────────────
 const btnSummarize = document.getElementById("btn-summarize");
@@ -42,6 +40,10 @@ let pendingRun     = false; // true if user clicked before WASM finished loading
 // ── Boot: load WASM ───────────────────────────────────────────────────────
 (async () => {
   try {
+    ({ initSync, build_summary_result_from_html, build_llm_prompt,
+       render_summary_html, render_meta_html } =
+      await import("../wasm/fine_print_engine.js"));
+
     // Use initSync with a manually compiled WebAssembly.Module.
     // This completely avoids the async init() path in the wasm-bindgen glue
     // which always attempts instantiateStreaming (requires application/wasm
@@ -56,20 +58,71 @@ let pendingRun     = false; // true if user clicked before WASM finished loading
     // If the user already clicked Summarize while WASM was loading, run now
     if (pendingRun) {
       pendingRun = false;
-      runSummarize();
+      safeRun();
+    } else {
+      // Popup button was clicked before this panel opened
+      consumeAutoSummarize();
     }
   } catch (e) {
-    showError(`Failed to load WASM engine: ${e.message ?? e}`);
+    showError(
+      `Failed to load WASM engine: ${e.message ?? e}. ` +
+      "Build it with: cd wasm-engine && wasm-pack build --target web --out-dir ../src/wasm"
+    );
   }
 })();
 
 // ── Events ────────────────────────────────────────────────────────────────
-btnSummarize.addEventListener("click", runSummarize);
-btnRetry.addEventListener("click", runSummarize);
+// Wrap so any unexpected exception shows in the panel instead of a stuck spinner
+async function safeRun() {
+  try {
+    await runSummarize();
+  } catch (e) {
+    showError(`Something went wrong: ${e?.message ?? e}`);
+  }
+}
+
+btnSummarize.addEventListener("click", safeRun);
+btnRetry.addEventListener("click", safeRun);
 btnCopy.addEventListener("click", () => {
   if (lastSummary) navigator.clipboard.writeText(lastSummary);
 });
 btnSettings.addEventListener("click", () => chrome.runtime.openOptionsPage());
+document.getElementById("btn-close").addEventListener("click", closePanel);
+
+// Close the panel in whichever container it is running in.
+// Must stay synchronous: Firefox only allows sidebarAction.close() directly
+// inside a user click handler.
+function closePanel() {
+  // Split-screen overlay: this page is an iframe inside the web page,
+  // so ask content.js in the parent page to remove the overlay.
+  if (window.top !== window) {
+    window.parent.postMessage({ type: "FPF_CLOSE_OVERLAY" }, "*");
+    return;
+  }
+  // Firefox sidebar
+  if (typeof browser !== "undefined" && browser.sidebarAction?.close) {
+    browser.sidebarAction.close();
+    return;
+  }
+  // Chrome / Edge / Brave side panel (or the panel opened as a tab)
+  window.close();
+}
+
+// Popup "Summarize" button sets this flag; handle it whether the panel was
+// already open (onChanged) or opened by the click (checked after WASM loads).
+async function consumeAutoSummarize() {
+  const { auto_summarize } = await chrome.storage.local.get("auto_summarize");
+  if (!auto_summarize) return;
+  await chrome.storage.local.remove("auto_summarize");
+  // Ignore stale flags (e.g. left over from a failed open)
+  if (Date.now() - auto_summarize < 15000) safeRun();
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.auto_summarize?.newValue && wasmReady) {
+    consumeAutoSummarize();
+  }
+});
 
 // ── Main flow ─────────────────────────────────────────────────────────────
 async function runSummarize() {
@@ -98,10 +151,15 @@ async function runSummarize() {
   if (isPdf) {
     // ── PDF path: background fetches & parses with PDF.js ──────────────
     setLoadingMsg("Reading PDF…");
-    const pdfResult = await chrome.runtime.sendMessage({
+    let pdfResult = await chrome.runtime.sendMessage({
       type: "EXTRACT_PDF",
       payload: { url: tab.url },
     });
+
+    // Browsers without the offscreen API (Firefox, Safari): run PDF.js here
+    if (pdfResult?.error === "NO_OFFSCREEN") {
+      pdfResult = await extractPdfLocally(tab.url);
+    }
 
     if (pdfResult.error) {
       showError(`Could not read PDF: ${pdfResult.error}`);
@@ -205,6 +263,27 @@ function setLoadingMsg(msg) {
 function showError(msg) {
   errorMsg.textContent = msg;
   showView("error");
+}
+
+// ── PDF extraction without an offscreen document ──────────────────────────
+async function extractPdfLocally(pdfUrl) {
+  try {
+    const { getDocument, GlobalWorkerOptions } = await import("../lib/pdf.min.mjs");
+    GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("src/lib/pdf.worker.min.mjs");
+
+    const res = await fetch(pdfUrl);
+    if (!res.ok) throw new Error(`HTTP ${res.status} fetching PDF`);
+    const pdf = await getDocument({ data: await res.arrayBuffer() }).promise;
+
+    const parts = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const content = await (await pdf.getPage(i)).getTextContent();
+      parts.push(content.items.map((item) => item.str).join(" "));
+    }
+    return { text: parts.join("\n\n"), pageCount: pdf.numPages };
+  } catch (err) {
+    return { error: err.message };
+  }
 }
 
 // ── Browser API helpers ───────────────────────────────────────────────────

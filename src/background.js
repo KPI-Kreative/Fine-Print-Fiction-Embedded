@@ -70,6 +70,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // Service workers cannot use dynamic import() so PDF.js runs in a hidden
 // offscreen page instead. We create it on demand and close it when done.
 async function extractPdfViaOffscreen(pdfUrl, sendResponse) {
+  // Firefox/Safari have no offscreen API; the side panel extracts PDFs itself there.
+  if (!chrome.offscreen) {
+    sendResponse({ error: "NO_OFFSCREEN" });
+    return;
+  }
   const offscreenUrl = chrome.runtime.getURL("src/offscreen/offscreen.html");
 
   // Create the offscreen document if it doesn't already exist

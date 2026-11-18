@@ -60,10 +60,30 @@ linkOptions.addEventListener("click", (e) => {
 });
 
 // ── Summarize button ──────────────────────────────────────────────────────
+const statusEl = document.getElementById("status");
+
+function showStatus(msg) {
+  statusEl.textContent = msg;
+  statusEl.hidden = false;
+}
+
 btnSummarize.addEventListener("click", async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  await openPanel(tab.id);
-  window.close();
+  try {
+    // Ask the side panel to start summarizing as soon as it is open.
+    // The panel reads this flag on load, or via storage.onChanged if already open.
+    await chrome.storage.local.set({ auto_summarize: Date.now() });
+
+    if (strategy === "sidebarAction") {
+      // Firefox only allows sidebarAction.open() close to the user's click.
+      await browser.sidebarAction.open();
+    } else {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      await openPanel(tab.id);
+    }
+    window.close();
+  } catch (e) {
+    showStatus(`Could not open the panel: ${e?.message ?? e}`);
+  }
 });
 
 // ── Split-screen button ───────────────────────────────────────────────────

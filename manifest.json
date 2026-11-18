@@ -16,7 +16,8 @@
   ],
 
   "background": {
-    "service_worker": "src/background.js"
+    "service_worker": "src/background.js",
+    "scripts": ["src/background.js"]
   },
 
   "content_scripts": [
@@ -39,6 +40,23 @@
 
   "side_panel": {
     "default_path": "src/sidepanel/sidepanel.html"
+  },
+
+  "sidebar_action": {
+    "default_panel": "src/sidepanel/sidepanel.html",
+    "default_icon": {
+      "16":  "src/icons/icon16.svg",
+      "48":  "src/icons/icon48.svg",
+      "128": "src/icons/icon128.svg"
+    },
+    "default_title": "Fine Print Fiction"
+  },
+
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "fine-print-fiction@extension",
+      "strict_min_version": "121.0"
+    }
   },
 
   "content_security_policy": {
