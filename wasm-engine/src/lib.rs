@@ -71,27 +71,132 @@ pub struct KeyValidation {
 
 /// Extract readable plain text from a raw HTML string.
 ///
-/// Replaces the JavaScript `extractPageText()` DOM walk.  Uses the `scraper`
-/// crate (html5ever) which is 100 % Rust and compiles to WASM.
+/// Strategy (in priority order):
+///   1. Look for a semantic main content container:
+///      `<article>`, `<main>`, `[role=main]`, `[role=article]`,
+///      `#main`, `#content`, `.post-content`, `.article-body`, etc.
+///      If found, extract only from there — ignoring the rest of the page.
+///   2. Fall back to a full-page walk, skipping known noise elements.
+///
+/// Both paths skip: `<script>`, `<style>`, `<nav>`, `<footer>`, `<header>`,
+/// `<aside>`, `<iframe>`, `<svg>`, and any element whose class/id matches
+/// common ad/popup/cookie patterns.
 #[wasm_bindgen]
 pub fn extract_text_from_html(html: &str) -> String {
     let doc = Html::parse_document(html);
 
-    // Tags whose subtree we skip entirely
-    const SKIP: &[&str] = &[
-        "script", "style", "noscript", "svg", "iframe",
-        "nav", "footer", "header", "aside",
-    ];
-
-    // Tags that should produce a paragraph break in the output
+    // Tags that produce paragraph breaks
     const BLOCK: &[&str] = &[
         "p", "h1", "h2", "h3", "h4", "h5", "h6",
-        "li", "blockquote", "section", "article", "div", "tr",
+        "li", "blockquote", "section", "article", "div", "tr", "td",
     ];
 
-    let mut out = String::with_capacity(html.len() / 4);
-    walk_node(doc.root_element(), SKIP, BLOCK, &mut out);
-    clean_and_normalize(&out)
+    // Tags whose entire subtree we always skip
+    const SKIP: &[&str] = &[
+        "script", "style", "noscript", "svg", "iframe",
+        "nav", "footer", "header", "aside", "form",
+        "button", "input", "select", "textarea",
+    ];
+
+    // Try candidate selectors from most to least specific
+    let candidates = [
+        "article",
+        "main",
+        "[role=main]",
+        "[role=article]",
+        "#main-content",
+        "#main",
+        "#content",
+        "#article",
+        "#article-body",
+        ".article-body",
+        ".article__body",
+        ".article-content",
+        ".post-content",
+        ".post-body",
+        ".entry-content",
+        ".story-body",
+        ".story-content",
+        ".news-article",
+        ".content-body",
+        ".body-content",
+        ".page-content",
+        ".td-post-content",
+        ".single-content",
+    ];
+
+    let mut best: Option<ElementRef> = None;
+    let mut best_word_count = 0usize;
+
+    for selector_str in &candidates {
+        if let Ok(sel) = Selector::parse(selector_str) {
+            for el in doc.select(&sel) {
+                // Skip elements that look like noise even if they match
+                if is_noise_element(&el) { continue; }
+                // Pick the candidate with the most words (most content)
+                let text = extract_element_text(&el, SKIP, BLOCK);
+                let wc   = text.split_whitespace().count();
+                if wc > best_word_count {
+                    best_word_count = wc;
+                    best = Some(el);
+                }
+            }
+        }
+        // Stop as soon as we have a candidate with meaningful content
+        if best_word_count > 100 { break; }
+    }
+
+    let raw = if let Some(el) = best {
+        // Found a main content element — use only it
+        extract_element_text(&el, SKIP, BLOCK)
+    } else {
+        // No semantic container found — fall back to full-page walk,
+        // but still skip noise elements
+        let mut out = String::with_capacity(html.len() / 4);
+        walk_node(doc.root_element(), SKIP, BLOCK, &mut out);
+        out
+    };
+
+    clean_and_normalize(&raw)
+}
+
+/// Returns true if an element looks like navigation, ads, or other noise.
+fn is_noise_element(el: &ElementRef) -> bool {
+    let noise_patterns = [
+        "nav", "menu", "sidebar", "widget", "banner", "advertisement",
+        "ad-", "-ad-", "ads-", "cookie", "popup", "modal", "overlay",
+        "newsletter", "subscribe", "social", "share", "related",
+        "recommended", "trending", "sponsored", "promo", "comment",
+        "disqus", "footer", "header", "breadcrumb", "pagination",
+        "tag-cloud", "search", "skip-link",
+    ];
+
+    let val = el.value();
+
+    let class = val.attr("class").unwrap_or("").to_lowercase();
+    let id    = val.attr("id").unwrap_or("").to_lowercase();
+    let role  = val.attr("role").unwrap_or("").to_lowercase();
+
+    // Skip known noise roles
+    if matches!(role.as_str(), "navigation" | "banner" | "complementary" | "search") {
+        return true;
+    }
+
+    // Check class and id against noise patterns
+    for pattern in &noise_patterns {
+        if class.contains(pattern) || id.contains(pattern) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Extract text from a specific element, respecting skip/block lists.
+fn extract_element_text(el: &ElementRef, skip: &[&str], block: &[&str]) -> String {
+    let mut out = String::new();
+    walk_node(*el, skip, block, &mut out);
+    out
 }
 
 /// Extract all meaningful anchor links from a raw HTML string.
@@ -501,15 +606,17 @@ fn walk_node<'a>(el: ElementRef<'a>, skip: &[&str], block: &[&str], out: &mut St
                 }
                 // Skip elements with aria/role that mark navigation
                 let role = e.attr("role").unwrap_or("");
-                if matches!(role, "banner" | "navigation" | "complementary") {
+                if matches!(role, "banner" | "navigation" | "complementary" | "search") {
                     continue;
                 }
-                let is_block = block.contains(&tag.as_str());
-                if is_block { out.push('\n'); }
+                // Skip noise elements by class/id
                 if let Some(child_el) = ElementRef::wrap(child) {
+                    if is_noise_element(&child_el) { continue; }
+                    let is_block = block.contains(&tag.as_str());
+                    if is_block { out.push('\n'); }
                     walk_node(child_el, skip, block, out);
+                    if is_block { out.push('\n'); }
                 }
-                if is_block { out.push('\n'); }
             }
             _ => {}
         }
@@ -786,12 +893,15 @@ mod tests {
             <nav>Skip me</nav>
             <article><p>Hello world.</p><p>Rust is great.</p></article>
             <script>evil()</script>
+            <div class="advertisement">Skip ad</div>
+            <div class="sidebar">Skip sidebar</div>
         </body></html>"#;
         let text = extract_text_from_html(html);
         assert!(text.contains("Hello world"));
         assert!(text.contains("Rust is great"));
         assert!(!text.contains("evil()"));
         assert!(!text.contains("Skip me"));
+        assert!(!text.contains("Skip ad"));
     }
 
     #[test]
