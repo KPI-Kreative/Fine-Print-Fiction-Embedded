@@ -19,6 +19,10 @@ import { initSync, validate_api_key } from "../wasm/fine_print_engine.js";
     providerSelect.value = provider;
     if (data.api_key)  apiKeyInput.value = data.api_key;
     if (data.ai_model) setModelValue(provider, data.ai_model);
+    // A saved model that is no longer in the list (e.g. a retired one)
+    // leaves the dropdown blank; show the first, current option instead.
+    const modelSelect = document.getElementById(`model-${provider}`);
+    if (modelSelect && modelSelect.selectedIndex === -1) modelSelect.selectedIndex = 0;
     updateProviderUI(provider);
   });
 })();

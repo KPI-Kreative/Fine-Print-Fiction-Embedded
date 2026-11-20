@@ -127,8 +127,16 @@ async function handleSummarize({ system, user, provider, apiKey, model }, sendRe
 }
 
 // ── Google Gemini ─────────────────────────────────────────────────────────
+// Models Google has shut down. Saved settings may still contain these.
+const RETIRED_GEMINI_MODELS = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"];
+const DEFAULT_GEMINI_MODEL  = "gemini-3.8-flash";
+
 async function callGemini(system, user, apiKey, model) {
-  const m   = model || "gemini-2.0-flash";
+  // Fall back to the default if nothing is saved, the saved model is retired,
+  // or the saved model belongs to another provider (e.g. "gpt-4o-mini").
+  const m = model && model.startsWith("gemini-") && !RETIRED_GEMINI_MODELS.includes(model)
+    ? model
+    : DEFAULT_GEMINI_MODEL;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`;
   const res = await fetch(url, {
     method: "POST",
