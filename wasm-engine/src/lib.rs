@@ -45,6 +45,8 @@ pub struct SourceLink {
     pub url: String,
     /// e.g. "example.com"
     pub domain: String,
+    /// "heading" | "content" | "external"
+    pub link_type: String,
 }
 
 /// Full result handed back to the side-panel JS.
@@ -199,31 +201,124 @@ fn extract_element_text(el: &ElementRef, skip: &[&str], block: &[&str]) -> Strin
     out
 }
 
-/// Extract all meaningful anchor links from a raw HTML string.
+/// Extract meaningful links from a raw HTML string.
 ///
-/// Returns a JSON array of `{ text, url, domain }` objects.
-/// Replaces the JavaScript `extractLinks()` function.
+/// Priority order in the returned list:
+///   1. **Heading links** — in-page `#anchor` links that target headings (h1–h6
+///      with an `id`). These let the user jump directly to sections of the page.
+///   2. **Content links** — external/internal links found inside the main content
+///      area only (same content-container heuristic as `extract_text_from_html`).
+///   3. **External links** — any other meaningful links, deduplicated.
+///
+/// Nav, footer, sidebar, and boilerplate links are excluded.
 #[wasm_bindgen]
 pub fn extract_links_from_html(html: &str, base_url: &str) -> String {
     let doc  = Html::parse_document(html);
-    let sel  = sel!("a[href]");
     let base = base_url.trim_end_matches('/');
 
     let mut links: Vec<SourceLink> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen_urls = std::collections::HashSet::new();
 
-    for el in doc.select(&sel) {
+    // ── 1. Heading anchor links ───────────────────────────────────────────
+    // Find every h1–h6 that has an `id` attribute and create an in-page link.
+    let heading_sel = sel!("h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]");
+    for el in doc.select(&heading_sel) {
+        if is_noise_element(&el) { continue; }
+
+        let id   = match el.value().attr("id") {
+            Some(i) if !i.is_empty() => i,
+            _ => continue,
+        };
+        let text = el.text().collect::<String>().trim().to_string();
+        if text.len() < 2 { continue; }
+
+        let url = format!("{}#{}", base_url.trim_end_matches('/'), id);
+        if seen_urls.contains(&url) { continue; }
+        seen_urls.insert(url.clone());
+
+        links.push(SourceLink {
+            text,
+            url,
+            domain: String::new(), // in-page — no domain
+            link_type: "heading".into(),
+        });
+    }
+
+    // ── 2. Content-area links ─────────────────────────────────────────────
+    // Find the main content container (same logic as extract_text_from_html)
+    // and collect links only from inside it.
+    let content_candidates = [
+        "article", "main", "[role=main]", "[role=article]",
+        "#main-content", "#main", "#content", "#article",
+        ".article-body", ".article__body", ".article-content",
+        ".post-content", ".post-body", ".entry-content",
+        ".story-body", ".story-content", ".content-body",
+    ];
+
+    let mut content_root: Option<ElementRef> = None;
+    let mut best_wc = 0usize;
+
+    for selector_str in &content_candidates {
+        if let Ok(sel) = Selector::parse(selector_str) {
+            for el in doc.select(&sel) {
+                if is_noise_element(&el) { continue; }
+                let wc = el.text().collect::<String>().split_whitespace().count();
+                if wc > best_wc {
+                    best_wc = wc;
+                    content_root = Some(el);
+                }
+            }
+        }
+        if best_wc > 100 { break; }
+    }
+
+    // Collect <a href> elements from the content area (or whole doc as fallback)
+    let anchor_sel = sel!("a[href]");
+    let search_root = content_root.unwrap_or_else(|| doc.root_element());
+
+    for el in search_root.select(&anchor_sel) {
+        // Skip links inside noise elements
+        if el.ancestors().any(|a| {
+            ElementRef::wrap(a).map(|e| is_noise_element(&e)).unwrap_or(false)
+        }) { continue; }
+
         let href = match el.value().attr("href") {
             Some(h) => h.trim().to_string(),
             None    => continue,
         };
 
-        // Skip anchors and javascript: URIs
-        if href.starts_with('#') || href.starts_with("javascript:") || href.is_empty() {
-            continue;
+        // Skip javascript: and empty
+        if href.starts_with("javascript:") || href.is_empty() { continue; }
+
+        // In-page anchor pointing to a heading → already captured above, skip
+        if href.starts_with('#') {
+            let target_id = &href[1..];
+            // Only add if it doesn't duplicate a heading link already found
+            let full_url = format!("{}#{}", base.trim_end_matches('/'), target_id);
+            if seen_urls.contains(&full_url) { continue; }
+
+            // Check if the target element is actually a heading
+            if let Ok(target_sel) = Selector::parse(&format!("#{}", target_id)) {
+                let is_heading = doc.select(&target_sel).any(|el| {
+                    matches!(el.value().name(), "h1"|"h2"|"h3"|"h4"|"h5"|"h6")
+                });
+                if is_heading {
+                    let text = el.text().collect::<String>().trim().to_string();
+                    if text.len() < 2 { continue; }
+                    seen_urls.insert(full_url.clone());
+                    links.push(SourceLink {
+                        text,
+                        url: full_url,
+                        domain: String::new(),
+                        link_type: "heading".into(),
+                    });
+                    continue;
+                }
+            }
+            continue; // skip non-heading anchors
         }
 
-        // Resolve relative URLs
+        // Resolve to absolute URL
         let url = if href.starts_with("http://") || href.starts_with("https://") {
             href.clone()
         } else if href.starts_with("//") {
@@ -234,19 +329,35 @@ pub fn extract_links_from_html(html: &str, base_url: &str) -> String {
             format!("{}/{}", base, href)
         };
 
-        if seen.contains(&url) {
-            continue;
-        }
+        if seen_urls.contains(&url) { continue; }
 
         let text = el.text().collect::<String>().trim().to_string();
-        if text.len() < 3 {
-            continue;
-        }
+        if text.len() < 3 { continue; }
 
-        seen.insert(url.clone());
-        let domain = hostname_from_url(&url);
-        links.push(SourceLink { text, url, domain });
+        // Determine if external or same-site
+        let link_domain   = hostname_from_url(&url);
+        let source_domain = hostname_from_url(base_url);
+        let link_type = if link_domain != source_domain && !link_domain.is_empty() {
+            "external"
+        } else {
+            "content"
+        };
+
+        seen_urls.insert(url.clone());
+        links.push(SourceLink {
+            text,
+            url,
+            domain: link_domain,
+            link_type: link_type.into(),
+        });
     }
+
+    // Sort: heading first, then content, then external
+    links.sort_by_key(|l| match l.link_type.as_str() {
+        "heading"  => 0,
+        "content"  => 1,
+        _          => 2,
+    });
 
     serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_string())
 }
@@ -399,18 +510,50 @@ pub fn render_summary_html(result_json: &str, ai_summary_md: &str, ai_error: &st
 
     // ── Source links ─────────────────────────────────────────
     if !result.source_links.is_empty() {
-        html.push_str(r#"<section class="section" id="section-links">"#);
-        html.push_str(r#"<h2 class="section-title">Page Links</h2>"#);
-        html.push_str(r#"<ul class="links-list">"#);
-        for link in result.source_links.iter().take(30) {
-            html.push_str(&format!(
-                r#"<li><a href="{href}" target="_blank" rel="noopener noreferrer">{text}</a><span class="link-domain">{domain}</span></li>"#,
-                href   = escape_attr(&link.url),
-                text   = escape_html_inner(&link.text),
-                domain = escape_html_inner(&link.domain),
-            ));
+        let heading_links: Vec<&SourceLink> = result.source_links.iter()
+            .filter(|l| l.link_type == "heading")
+            .collect();
+        let other_links: Vec<&SourceLink> = result.source_links.iter()
+            .filter(|l| l.link_type != "heading")
+            .take(20)
+            .collect();
+
+        // Heading anchors — jump-to-section links
+        if !heading_links.is_empty() {
+            html.push_str(r#"<section class="section" id="section-headings">"#);
+            html.push_str(r#"<h2 class="section-title">§ Page Sections</h2>"#);
+            html.push_str(r#"<ul class="links-list heading-links">"#);
+            for link in &heading_links {
+                html.push_str(&format!(
+                    r#"<li><a href="{href}" target="_blank" rel="noopener noreferrer"><span class="link-anchor">§</span> {text}</a></li>"#,
+                    href = escape_attr(&link.url),
+                    text = escape_html_inner(&link.text),
+                ));
+            }
+            html.push_str("</ul></section>");
         }
-        html.push_str("</ul></section>");
+
+        // Other content / external links
+        if !other_links.is_empty() {
+            html.push_str(r#"<section class="section" id="section-links">"#);
+            html.push_str(r#"<h2 class="section-title">Page Links</h2>"#);
+            html.push_str(r#"<ul class="links-list">"#);
+            for link in &other_links {
+                let type_badge = if link.link_type == "external" {
+                    r#"<span class="link-badge">↗</span>"#
+                } else {
+                    ""
+                };
+                html.push_str(&format!(
+                    r#"<li><a href="{href}" target="_blank" rel="noopener noreferrer">{badge}{text}</a><span class="link-domain">{domain}</span></li>"#,
+                    href   = escape_attr(&link.url),
+                    badge  = type_badge,
+                    text   = escape_html_inner(&link.text),
+                    domain = escape_html_inner(&link.domain),
+                ));
+            }
+            html.push_str("</ul></section>");
+        }
     }
 
     html
@@ -908,17 +1051,28 @@ mod tests {
     fn test_extract_links_from_html() {
         let html = concat!(
             "<html><body>",
+            r#"<h2 id="section-one">Section One</h2>"#,
             r#"<a href="/about">About</a>"#,
             r#"<a href="https://external.com/page">External</a>"#,
             r##"<a href="#">Anchor only</a>"##,
             "</body></html>"
         );
-        let json = extract_links_from_html(html, "https://mysite.com");
+        let json  = extract_links_from_html(html, "https://mysite.com");
         let links: Vec<SourceLink> = serde_json::from_str(&json).unwrap();
-        assert_eq!(links.len(), 2);
+
+        // Should find the heading anchor first
+        assert!(links.iter().any(|l| l.link_type == "heading" && l.text == "Section One"));
+        // Should find the content link
         assert!(links.iter().any(|l| l.text == "About"));
+        // Should find the external link
         assert!(links.iter().any(|l| l.url.contains("external.com")));
+        // Should NOT include bare # anchors
         assert!(!links.iter().any(|l| l.text == "Anchor only"));
+        // Heading links should come before others
+        let heading_pos = links.iter().position(|l| l.link_type == "heading").unwrap();
+        let content_pos = links.iter().position(|l| l.link_type == "content"
+                                                    || l.link_type == "external").unwrap_or(999);
+        assert!(heading_pos < content_pos);
     }
 
     #[test]
