@@ -156,24 +156,52 @@ async function callGemini(system, user, apiKey, model) {
 }
 
 // ── Groq ──────────────────────────────────────────────────────────────────
+// Models Groq has shut down (see console.groq.com/docs/deprecations).
+// Saved settings may still contain these.
+const RETIRED_GROQ_MODELS = [
+  "llama-3.1-8b-instant", "llama-3.3-70b-versatile",
+  "llama3-70b-8192", "llama3-8b-8192", "mixtral-8x7b-32768",
+  "gemma2-9b-it", "qwen/qwen3-32b", "qwen/qwen3.6-27b",
+];
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
+
 async function callGroq(system, user, apiKey, model) {
-  const m   = model || "llama-3.1-8b-instant";
+  // Fall back to the default if nothing is saved, the saved model is retired,
+  // or the saved model belongs to another provider (Gemini / OpenAI names).
+  const m = model && !RETIRED_GROQ_MODELS.includes(model) &&
+            !model.startsWith("gemini-") && !model.startsWith("gpt-")
+    ? model
+    : DEFAULT_GROQ_MODEL;
+
+  const body = {
+    model: m,
+    messages: [{ role: "system", content: system }, { role: "user", content: user }],
+    // Reasoning models count their thinking toward this limit, so allow more
+    // room than the 1024 used for non-reasoning models.
+    max_completion_tokens: 2048,
+    temperature: 0.3,
+  };
+  // Keep reasoning short and out of the summary text.
+  if (m.startsWith("openai/gpt-oss")) {
+    body.reasoning_effort  = "low";
+    body.include_reasoning = false;
+  } else if (m.startsWith("qwen/")) {
+    body.reasoning_effort = "none";
+  }
+
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model: m,
-      messages: [{ role: "system", content: system }, { role: "user", content: user }],
-      max_tokens: 1024,
-      temperature: 0.3,
-    }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(`Groq error ${res.status}: ${err?.error?.message || res.statusText}`);
   }
   const data = await res.json();
-  return data.choices?.[0]?.message?.content ?? "";
+  const text = data.choices?.[0]?.message?.content ?? "";
+  // Safety net: drop any <think>…</think> block a model returns inline
+  return text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
 
 // ── OpenAI ────────────────────────────────────────────────────────────────
