@@ -282,7 +282,7 @@ Then reload the extension at `chrome://extensions` by clicking the refresh icon 
 ## Privacy
 
 - The page's raw HTML is processed entirely locally by the WASM engine first
-- Only the cleaned, truncated text (≤ 12,000 characters) is sent to OpenAI
+- Only the cleaned, truncated text (≤ 40,000 characters) is sent to the selected AI provider
 - Your API key never leaves your browser except when calling `api.openai.com`
 - No analytics, no telemetry, no external servers beyond OpenAI
 

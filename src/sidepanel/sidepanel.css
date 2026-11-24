@@ -172,6 +172,31 @@ html, body {
 
 #error-msg { color: #b91c1c; font-size: 13px; }
 
+/* ── Disclaimer (always visible at the bottom) ────────────── */
+/* Let the page grow with its content and push the disclaimer to the bottom
+   when the content is short. */
+body {
+  height: auto;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.disclaimer {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  z-index: 10;
+  padding: 8px 14px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.disclaimer strong { color: var(--text); }
+
 /* ── Result sections ──────────────────────────────────────── */
 .section {
   margin-bottom: 18px;

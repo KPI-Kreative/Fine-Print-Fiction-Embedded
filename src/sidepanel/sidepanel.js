@@ -32,6 +32,11 @@ const viewResult  = document.getElementById("view-result");
 const loadingMsg  = document.getElementById("loading-msg");
 const errorMsg    = document.getElementById("error-msg");
 
+// Characters of document text sent to the AI. Contracts often put payment,
+// termination, and penalty terms near the end, so this is high enough to
+// include a typical full contract (~40,000 characters is about 10,000 tokens).
+const MAX_PROMPT_CHARS = 40000;
+
 // ── State ─────────────────────────────────────────────────────────────────
 let wasmReady      = false;
 let lastSummary    = "";
@@ -174,7 +179,7 @@ async function runSummarize() {
     // For PDFs we have plain text already — wrap it in minimal HTML so the
     // Rust HTML parser can handle it normally
     const wrappedHtml = `<html><body><article>${rawText.replace(/\n/g, "<br>")}</article></body></html>`;
-    const resultJson  = build_summary_result_from_html(wrappedHtml, pageUrl, 12000);
+    const resultJson  = build_summary_result_from_html(wrappedHtml, pageUrl, MAX_PROMPT_CHARS);
     const result      = JSON.parse(resultJson);
 
     metaBar.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageUrl);
@@ -201,7 +206,7 @@ async function runSummarize() {
     }
 
     setLoadingMsg("Processing with Rust/WASM engine…");
-    const resultJson = build_summary_result_from_html(pageData.html, pageData.pageUrl, 12000);
+    const resultJson = build_summary_result_from_html(pageData.html, pageData.pageUrl, MAX_PROMPT_CHARS);
     const result     = JSON.parse(resultJson);
 
     metaBar.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageData.pageUrl);

@@ -144,7 +144,7 @@ async function callGemini(system, user, apiKey, model) {
     body: JSON.stringify({
       system_instruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { maxOutputTokens: 1024, temperature: 0.3 },
+      generationConfig: { maxOutputTokens: 4096, temperature: 0.2 },
     }),
   });
   if (!res.ok) {
@@ -178,8 +178,8 @@ async function callGroq(system, user, apiKey, model) {
     messages: [{ role: "system", content: system }, { role: "user", content: user }],
     // Reasoning models count their thinking toward this limit, so allow more
     // room than the 1024 used for non-reasoning models.
-    max_completion_tokens: 2048,
-    temperature: 0.3,
+    max_completion_tokens: 4096,
+    temperature: 0.2,
   };
   // Keep reasoning short and out of the summary text.
   if (m.startsWith("openai/gpt-oss")) {
@@ -213,8 +213,8 @@ async function callOpenAI(system, user, apiKey, model) {
     body: JSON.stringify({
       model: m,
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
-      max_tokens: 1024,
-      temperature: 0.3,
+      max_tokens: 2048,
+      temperature: 0.2,
     }),
   });
   if (!res.ok) {

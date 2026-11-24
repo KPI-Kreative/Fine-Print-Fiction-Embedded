@@ -643,15 +643,7 @@ pub fn build_summary_result(raw_text: &str, links_json: &str, max_prompt_chars: 
     let key_sentences        = extract_key_sentences(&cleaned, 5);
     let source_links: Vec<SourceLink> = serde_json::from_str(links_json).unwrap_or_default();
 
-    let prompt_text = if cleaned.len() > max_prompt_chars {
-        let truncated = &cleaned[..max_prompt_chars];
-        match truncated.rfind(". ") {
-            Some(i) => truncated[..=i].to_string(),
-            None    => truncated.to_string(),
-        }
-    } else {
-        cleaned.clone()
-    };
+    let prompt_text = truncate_for_prompt(&cleaned, max_prompt_chars);
 
     let result = SummaryResult {
         cleaned_text: cleaned,
@@ -676,15 +668,7 @@ pub fn build_summary_result_from_html(html: &str, base_url: &str, max_prompt_cha
     let key_sentences   = extract_key_sentences(&cleaned, 5);
     let source_links: Vec<SourceLink> = serde_json::from_str(&links_json_str).unwrap_or_default();
 
-    let prompt_text = if cleaned.len() > max_prompt_chars {
-        let truncated = &cleaned[..max_prompt_chars];
-        match truncated.rfind(". ") {
-            Some(i) => truncated[..=i].to_string(),
-            None    => truncated.to_string(),
-        }
-    } else {
-        cleaned.clone()
-    };
+    let prompt_text = truncate_for_prompt(&cleaned, max_prompt_chars);
 
     let result = SummaryResult {
         cleaned_text: cleaned,
@@ -697,19 +681,62 @@ pub fn build_summary_result_from_html(html: &str, base_url: &str, max_prompt_cha
     serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string())
 }
 
+/// Truncate `text` to at most `max_chars` bytes, ending on a full sentence
+/// when possible. Never splits a multi-byte UTF-8 character (slicing a
+/// `&str` mid-character would panic and crash the WASM engine).
+fn truncate_for_prompt(text: &str, max_chars: usize) -> String {
+    if text.len() <= max_chars {
+        return text.to_string();
+    }
+    let mut end = max_chars;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let truncated = &text[..end];
+    match truncated.rfind(". ") {
+        Some(i) => truncated[..=i].to_string(),
+        None    => truncated.to_string(),
+    }
+}
+
 #[wasm_bindgen]
 pub fn build_llm_prompt(page_text: &str, page_url: &str, page_title: &str) -> String {
-    let system = "You are a precise, neutral reading assistant. \
-        Summarize the provided web page content clearly and concisely. \
-        Structure your response as:\n\
-        1. **TL;DR** (1-2 sentences)\n\
-        2. **Key Points** (bullet list, 3-7 items)\n\
-        3. **Important Details** (brief paragraph)\n\
-        4. **Source** (the URL provided)\n\
-        Be factual. Do not add opinions or information not present in the source.";
+    let system = "You explain contracts, agreements, terms of service, policies, and other \
+        fine print to the person who has to follow them. Write in plain language for a \
+        non-lawyer. Focus on what the reader must do, what it costs, what they gain, and \
+        what happens if they don't comply.\n\n\
+        Use exactly these Markdown sections, in this order. Use ## headings and - bullets. \
+        Do not use tables.\n\n\
+        ## In Short\n\
+        1-2 sentences: what this document is, who the parties are, and the main result for the reader.\n\n\
+        ## What You Must Do\n\
+        Every action, obligation, or requirement. Start each bullet with the party it applies \
+        to in bold (for example **Consultant:**), then the action. Include deadlines, notice \
+        periods, approvals, and conditions.\n\n\
+        ## Costs and Money\n\
+        Every fee, price, payment, payment schedule, spending cap, reimbursement rule, deposit, \
+        interest, late fee, penalty, and refund rule. Say who pays whom, how much, and when.\n\n\
+        ## Benefits for You\n\
+        Rights, protections, guarantees, refunds, discounts, and other advantages worth knowing.\n\n\
+        ## Risks If You Don't Comply\n\
+        What happens if an obligation is missed or a rule is broken: unpaid or withheld money, \
+        penalties, extra costs, termination, loss of rights, liability, or legal action. \
+        List consequences that cost money first.\n\n\
+        ## Watch Out For\n\
+        Unusual, one-sided, or easy-to-miss terms, such as automatic renewals, cancellation \
+        limits, liability waivers, indemnities, insurance requirements, arbitration clauses, \
+        and amounts or dates left blank.\n\n\
+        Rules:\n\
+        - Use only information in the document. Never guess or add outside facts.\n\
+        - Give exact amounts, percentages, and dates as written, in bold.\n\
+        - Add the section or clause number in parentheses when the document has one, for example (Section 2.B).\n\
+        - Write blank fill-in fields as [blank], not underscores.\n\
+        - If a section has nothing to report, write: - None found in this document.\n\
+        - If the document is not an agreement, keep the same sections and fill in what applies.\n\
+        - If the text appears to be cut off, say so in In Short.";
 
     let user = format!(
-        "Please summarize this web page.\n\nTitle: {}\nURL: {}\n\nContent:\n{}",
+        "Explain this document for the person who must follow it.\n\nTitle: {}\nURL: {}\n\nContent:\n{}",
         page_title, page_url, page_text
     );
     serde_json::json!({ "system": system, "user": user }).to_string()
@@ -1088,5 +1115,27 @@ mod tests {
         assert!(out.contains("1,500 words"));
         assert!(out.contains("6 min read"));
         assert!(out.contains("example.com"));
+    }
+    #[test]
+    fn test_truncate_for_prompt_multibyte() {
+        // "é" is 2 bytes; a limit of 2 lands inside it and must not panic
+        let out = truncate_for_prompt("aé rest of text", 2);
+        assert_eq!(out, "a");
+        // Ends on a sentence when one fits
+        let out = truncate_for_prompt("One. Two three four.", 10);
+        assert_eq!(out, "One.");
+        // Short text is returned unchanged
+        assert_eq!(truncate_for_prompt("Short.", 100), "Short.");
+    }
+    #[test]
+    fn test_build_llm_prompt_sections() {
+        let json = build_llm_prompt("Body text", "https://example.com", "Title");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let system = v["system"].as_str().unwrap();
+        for heading in ["## In Short", "## What You Must Do", "## Costs and Money",
+                        "## Benefits for You", "## Risks If You Don't Comply", "## Watch Out For"] {
+            assert!(system.contains(heading), "missing {heading}");
+        }
+        assert!(v["user"].as_str().unwrap().contains("Body text"));
     }
 }
