@@ -24,8 +24,12 @@ const btnSummarize = document.getElementById("btn-summarize");
 const btnCopy      = document.getElementById("btn-copy");
 const btnRetry     = document.getElementById("btn-retry");
 const btnSettings  = document.getElementById("btn-settings");
+const btnUpload    = document.getElementById("btn-upload");
+const fileUpload   = document.getElementById("file-upload");
 
-const metaBar     = document.getElementById("meta-bar");
+const metaChips   = document.getElementById("meta-chips");
+const btnDemo     = document.getElementById("btn-demo");
+const idleMsg     = document.getElementById("idle-msg");
 const viewIdle    = document.getElementById("view-idle");
 const viewLoading = document.getElementById("view-loading");
 const viewError   = document.getElementById("view-error");
@@ -107,6 +111,18 @@ btnCopy.addEventListener("click", () => {
   if (lastSummary) navigator.clipboard.writeText(lastSummary);
 });
 btnSettings.addEventListener("click", () => chrome.runtime.openOptionsPage());
+btnDemo.addEventListener("click", loadDemo);
+btnUpload.addEventListener("click", () => fileUpload.click());
+fileUpload.addEventListener("change", async () => {
+  const file = fileUpload.files?.[0];
+  fileUpload.value = ""; // forget the selection so the same file can be chosen again
+  if (!file) return;
+  try {
+    await runUpload(file);
+  } catch (e) {
+    showError(`Something went wrong: ${e?.message ?? e}`);
+  }
+});
 btnStory.addEventListener("click", runStory);
 document.getElementById("btn-close").addEventListener("click", closePanel);
 
@@ -198,8 +214,7 @@ async function runSummarize() {
     const resultJson  = build_summary_result_from_html(wrappedHtml, pageUrl, MAX_PROMPT_CHARS);
     const result      = JSON.parse(resultJson);
 
-    metaBar.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageUrl);
-    metaBar.hidden    = false;
+    metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageUrl);
 
     await runAiAndRender(result, resultJson, pageUrl, pageTitle);
 
@@ -225,11 +240,86 @@ async function runSummarize() {
     const resultJson = build_summary_result_from_html(pageData.html, pageData.pageUrl, MAX_PROMPT_CHARS);
     const result     = JSON.parse(resultJson);
 
-    metaBar.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageData.pageUrl);
-    metaBar.hidden    = false;
+    metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageData.pageUrl);
 
     await runAiAndRender(result, resultJson, pageData.pageUrl, pageData.pageTitle);
   }
+}
+
+// ── Demo ──────────────────────────────────────────────────────────────────
+const DEMO_URL = "https://www.termsfeed.com/public/uploads/2022/01/sample-small-business-terms-conditions-template.pdf";
+
+async function loadDemo() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab) await chrome.tabs.update(tab.id, { url: DEMO_URL });
+    else     await chrome.tabs.create({ url: DEMO_URL });
+  } catch (e) {
+    showError(`Could not open the demo: ${e?.message ?? e}`);
+    return;
+  }
+  // Clear any previous result and tell the user what to do next
+  summaryRunId++;
+  lastSummary    = "";
+  btnCopy.hidden = true;
+  metaChips.innerHTML = "";
+  resetStory();
+  idleMsg.innerHTML = "Demo loaded: a sample terms and conditions PDF. Click <strong>Summarize</strong> to see a summary.";
+  showView("idle");
+}
+
+// ── Uploaded document ─────────────────────────────────────────────────────
+// The file is read in memory only. It is never written to storage, and the
+// text goes only to the AI provider the user configured.
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+async function runUpload(file) {
+  if (!wasmReady) {
+    showError("The engine is still loading. Try again in a moment.");
+    return;
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    showError("That file is larger than 20 MB. Choose a smaller document.");
+    return;
+  }
+
+  showLoading(`Reading ${file.name}…`);
+  const name = file.name.toLowerCase();
+  let html;
+
+  if (name.endsWith(".pdf") || file.type === "application/pdf") {
+    const pdf = await extractPdfLocally(await file.arrayBuffer());
+    if (pdf.error) {
+      showError(`Could not read PDF: ${pdf.error}`);
+      return;
+    }
+    html = `<html><body><article>${escapeHtml(pdf.text).replace(/\n/g, "<br>")}</article></body></html>`;
+  } else if (name.endsWith(".html") || name.endsWith(".htm") || file.type === "text/html") {
+    html = await file.text();
+  } else if (/\.(txt|md|markdown)$/.test(name) || file.type.startsWith("text/")) {
+    html = `<html><body><article>${escapeHtml(await file.text()).replace(/\n/g, "<br>")}</article></body></html>`;
+  } else {
+    showError("Unsupported file type. Upload a PDF, TXT, MD, or HTML file.");
+    return;
+  }
+
+  setLoadingMsg("Processing with Rust/WASM engine…");
+  const resultJson = build_summary_result_from_html(html, "", MAX_PROMPT_CHARS);
+  const result     = JSON.parse(resultJson);
+
+  if (!result.word_count) {
+    showError("No readable text found in that file.");
+    return;
+  }
+
+  metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, "");
+  metaChips.querySelector(".meta-link")?.remove(); // an upload has no source page
+
+  await runAiAndRender(result, resultJson, "", file.name);
 }
 
 // ── Shared: call AI then render ───────────────────────────────────────────
@@ -357,14 +447,19 @@ function showError(msg) {
 }
 
 // ── PDF extraction without an offscreen document ──────────────────────────
-async function extractPdfLocally(pdfUrl) {
+// `source` is a URL string, or an ArrayBuffer for an uploaded file.
+async function extractPdfLocally(source) {
   try {
     const { getDocument, GlobalWorkerOptions } = await import("../lib/pdf.min.mjs");
     GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("src/lib/pdf.worker.min.mjs");
 
-    const res = await fetch(pdfUrl);
-    if (!res.ok) throw new Error(`HTTP ${res.status} fetching PDF`);
-    const pdf = await getDocument({ data: await res.arrayBuffer() }).promise;
+    let data = source;
+    if (typeof source === "string") {
+      const res = await fetch(source);
+      if (!res.ok) throw new Error(`HTTP ${res.status} fetching PDF`);
+      data = await res.arrayBuffer();
+    }
+    const pdf = await getDocument({ data }).promise;
 
     const parts = [];
     for (let i = 1; i <= pdf.numPages; i++) {

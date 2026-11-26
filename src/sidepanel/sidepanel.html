@@ -16,23 +16,29 @@
   </header>
 
   <!-- ── Page meta bar ────────────────────────────────────── -->
-  <div id="meta-bar" class="meta-bar" hidden>
-    <span id="meta-wc" class="meta-chip" title="Word count">📝 –</span>
-    <span id="meta-rt" class="meta-chip" title="Reading time">⏱ –</span>
-    <a id="meta-url" class="meta-chip meta-link" href="#" target="_blank" title="Open original page">🔗 Source</a>
+  <div id="meta-bar" class="meta-bar">
+    <div id="meta-chips" class="meta-chips"></div>
+    <button id="btn-demo" class="meta-chip meta-demo" title="Load a sample terms and conditions PDF">▶ Demo</button>
   </div>
 
   <!-- ── Summarize button ─────────────────────────────────── -->
   <div class="action-bar">
     <button id="btn-summarize" class="btn btn-primary">✨ Summarize</button>
     <button id="btn-copy"      class="btn btn-ghost" title="Copy summary" hidden>📋 Copy</button>
+    <button id="btn-upload"    class="btn btn-ghost" title="Upload a PDF, TXT, MD or HTML file (up to 20MB)">📤 Upload</button>
+    <input id="file-upload" type="file" accept=".pdf,.txt,.md,.html,.htm,text/plain,text/markdown,text/html,application/pdf" hidden />
   </div>
+  <p class="upload-note" role="note">
+    <strong>Supported files:</strong> PDF, TXT, MD, HTML (up to 20MB).<br />
+    🔒 Uploaded documents are read in your browser and sent only to the AI provider you set up,
+    to make the summary. This extension does not store or keep them.
+  </p>
 
   <!-- ── State views ──────────────────────────────────────── -->
   <div id="view-idle" class="view">
     <div class="empty-state">
       <div class="empty-icon">📄</div>
-      <p>Click <strong>Summarize</strong> to read &amp; summarize the current page using AI.</p>
+      <p id="idle-msg">Click <strong>Summarize</strong> to read &amp; summarize the current page using AI.</p>
     </div>
   </div>
 
