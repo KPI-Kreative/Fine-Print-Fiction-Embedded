@@ -18,6 +18,9 @@ use scraper::{Html, Selector, ElementRef, Node};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
+/// Romance retelling: `build_story_prompt()` and `render_story_html()`.
+pub mod story;
+
 // ── Helper: lazy selector ────────────────────────────────────────────────────
 macro_rules! sel {
     ($s:expr) => {

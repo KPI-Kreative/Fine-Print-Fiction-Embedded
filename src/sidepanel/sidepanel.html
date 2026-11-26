@@ -70,6 +70,28 @@
     </section>
   </div>
 
+  <!-- ── Romance retelling (shown after an AI summary) ────── -->
+  <div id="view-story" class="view story-view" hidden>
+    <section class="section story-controls">
+      <h2 class="section-title">💌 Retell as a Romance</h2>
+      <div class="story-bar">
+        <label for="story-author">In the style of</label>
+        <select id="story-author">
+          <option value="austen">Jane Austen</option>
+          <option value="bronte">Charlotte Brontë</option>
+          <option value="gaskell">Elizabeth Gaskell</option>
+          <option value="blend">Blend all three</option>
+        </select>
+        <button id="btn-story" class="btn btn-primary">💌 Retell</button>
+      </div>
+      <div id="story-status" class="story-status" hidden>
+        <div class="spinner spinner-sm" aria-hidden="true"></div>
+        <span id="story-status-msg"></span>
+      </div>
+    </section>
+    <div id="story-output" aria-live="polite"></div>
+  </div>
+
   <!-- ── Disclaimer ───────────────────────────────────────── -->
   <footer class="disclaimer" role="note">
     <strong>For entertainment only. Not legal advice.</strong>

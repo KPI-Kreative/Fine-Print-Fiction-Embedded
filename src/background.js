@@ -110,16 +110,22 @@ async function extractPdfViaOffscreen(pdfUrl, sendResponse) {
 }
 
 // ── AI summarization dispatcher ───────────────────────────────────────────
-async function handleSummarize({ system, user, provider, apiKey, model }, sendResponse) {
+// Output-token cap per request. Callers may pass a larger `maxTokens`
+// (the romance retelling does); it is clamped to this range.
+const DEFAULT_MAX_TOKENS = 4096;
+const LIMIT_MAX_TOKENS   = 8192;
+
+async function handleSummarize({ system, user, provider, apiKey, model, maxTokens }, sendResponse) {
   if (!apiKey) {
     sendResponse({ error: "No API key configured. Open ⚙ Settings to add one." });
     return;
   }
+  const tokens = Math.min(Math.max(Number(maxTokens) || DEFAULT_MAX_TOKENS, 256), LIMIT_MAX_TOKENS);
   try {
     let summary;
-    if (provider === "gemini")       summary = await callGemini(system, user, apiKey, model);
-    else if (provider === "groq")    summary = await callGroq(system, user, apiKey, model);
-    else                             summary = await callOpenAI(system, user, apiKey, model);
+    if (provider === "gemini")       summary = await callGemini(system, user, apiKey, model, tokens);
+    else if (provider === "groq")    summary = await callGroq(system, user, apiKey, model, tokens);
+    else                             summary = await callOpenAI(system, user, apiKey, model, tokens);
     sendResponse({ summary });
   } catch (err) {
     sendResponse({ error: err.message });
@@ -131,7 +137,7 @@ async function handleSummarize({ system, user, provider, apiKey, model }, sendRe
 const RETIRED_GEMINI_MODELS = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"];
 const DEFAULT_GEMINI_MODEL  = "gemini-3.8-flash";
 
-async function callGemini(system, user, apiKey, model) {
+async function callGemini(system, user, apiKey, model, maxTokens = DEFAULT_MAX_TOKENS) {
   // Fall back to the default if nothing is saved, the saved model is retired,
   // or the saved model belongs to another provider (e.g. "gpt-4o-mini").
   const m = model && model.startsWith("gemini-") && !RETIRED_GEMINI_MODELS.includes(model)
@@ -144,7 +150,7 @@ async function callGemini(system, user, apiKey, model) {
     body: JSON.stringify({
       system_instruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { maxOutputTokens: 4096, temperature: 0.2 },
+      generationConfig: { maxOutputTokens: maxTokens, temperature: 0.2 },
     }),
   });
   if (!res.ok) {
@@ -165,7 +171,7 @@ const RETIRED_GROQ_MODELS = [
 ];
 const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
 
-async function callGroq(system, user, apiKey, model) {
+async function callGroq(system, user, apiKey, model, maxTokens = DEFAULT_MAX_TOKENS) {
   // Fall back to the default if nothing is saved, the saved model is retired,
   // or the saved model belongs to another provider (Gemini / OpenAI names).
   const m = model && !RETIRED_GROQ_MODELS.includes(model) &&
@@ -178,7 +184,7 @@ async function callGroq(system, user, apiKey, model) {
     messages: [{ role: "system", content: system }, { role: "user", content: user }],
     // Reasoning models count their thinking toward this limit, so allow more
     // room than the 1024 used for non-reasoning models.
-    max_completion_tokens: 4096,
+    max_completion_tokens: maxTokens,
     temperature: 0.2,
   };
   // Keep reasoning short and out of the summary text.
@@ -205,7 +211,7 @@ async function callGroq(system, user, apiKey, model) {
 }
 
 // ── OpenAI ────────────────────────────────────────────────────────────────
-async function callOpenAI(system, user, apiKey, model) {
+async function callOpenAI(system, user, apiKey, model, maxTokens = DEFAULT_MAX_TOKENS) {
   const m   = model || "gpt-4o-mini";
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
@@ -213,7 +219,8 @@ async function callOpenAI(system, user, apiKey, model) {
     body: JSON.stringify({
       model: m,
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
-      max_tokens: 2048,
+      // The summary previously used 2048 here; keep it unless a caller asks for more.
+      max_tokens: maxTokens === DEFAULT_MAX_TOKENS ? 2048 : maxTokens,
       temperature: 0.2,
     }),
   });

@@ -16,7 +16,8 @@
 // Loaded dynamically (not a static import) so a missing src/wasm build shows an
 // error in the panel instead of silently disabling every button.
 let initSync, build_summary_result_from_html, build_llm_prompt,
-    render_summary_html, render_meta_html;
+    render_summary_html, render_meta_html,
+    build_story_prompt, render_story_html;
 
 // ── DOM refs ──────────────────────────────────────────────────────────────
 const btnSummarize = document.getElementById("btn-summarize");
@@ -32,6 +33,16 @@ const viewResult  = document.getElementById("view-result");
 const loadingMsg  = document.getElementById("loading-msg");
 const errorMsg    = document.getElementById("error-msg");
 
+const viewStory      = document.getElementById("view-story");
+const storyAuthor    = document.getElementById("story-author");
+const btnStory       = document.getElementById("btn-story");
+const storyStatus    = document.getElementById("story-status");
+const storyStatusMsg = document.getElementById("story-status-msg");
+const storyOutput    = document.getElementById("story-output");
+
+// Output-token budget for the story: 4–8 chapters of 80–150 words plus JSON.
+const STORY_MAX_TOKENS = 6144;
+
 // Characters of document text sent to the AI. Contracts often put payment,
 // termination, and penalty terms near the end, so this is high enough to
 // include a typical full contract (~40,000 characters is about 10,000 tokens).
@@ -40,13 +51,17 @@ const MAX_PROMPT_CHARS = 40000;
 // ── State ─────────────────────────────────────────────────────────────────
 let wasmReady      = false;
 let lastSummary    = "";
+let lastPageTitle  = "";
+let summaryRunId   = 0;     // bumps on every Summarize; stale story replies are dropped
+let storyBusy      = false;
 let pendingRun     = false; // true if user clicked before WASM finished loading
 
 // ── Boot: load WASM ───────────────────────────────────────────────────────
 (async () => {
   try {
     ({ initSync, build_summary_result_from_html, build_llm_prompt,
-       render_summary_html, render_meta_html } =
+       render_summary_html, render_meta_html,
+       build_story_prompt, render_story_html } =
       await import("../wasm/fine_print_engine.js"));
 
     // Use initSync with a manually compiled WebAssembly.Module.
@@ -92,6 +107,7 @@ btnCopy.addEventListener("click", () => {
   if (lastSummary) navigator.clipboard.writeText(lastSummary);
 });
 btnSettings.addEventListener("click", () => chrome.runtime.openOptionsPage());
+btnStory.addEventListener("click", runStory);
 document.getElementById("btn-close").addEventListener("click", closePanel);
 
 // Close the panel in whichever container it is running in.
@@ -219,6 +235,13 @@ async function runSummarize() {
 // ── Shared: call AI then render ───────────────────────────────────────────
 async function runAiAndRender(result, resultJson, pageUrl, pageTitle) {
   setLoadingMsg("Calling AI…");
+
+  // A new summary replaces any story written for the previous one
+  summaryRunId++;
+  lastSummary   = "";
+  lastPageTitle = pageTitle ?? "";
+  btnCopy.hidden = true;
+  resetStory();
   const { provider, apiKey, model } = await chrome.runtime.sendMessage({ type: "GET_API_CONFIG" });
 
   let aiSummaryMd = "";
@@ -254,6 +277,69 @@ function showView(name) {
   viewLoading.hidden = name !== "loading";
   viewError.hidden   = name !== "error";
   viewResult.hidden  = name !== "result";
+  // The story needs an AI summary to retell
+  viewStory.hidden   = name !== "result" || !lastSummary;
+}
+
+// ── Romance retelling ─────────────────────────────────────────────────────
+function resetStory() {
+  storyOutput.innerHTML = "";
+  storyStatus.hidden    = true;
+  storyStatus.classList.remove("error");
+}
+
+function setStoryStatus(msg, { busy = false, error = false } = {}) {
+  storyStatusMsg.textContent = msg;
+  storyStatus.querySelector(".spinner").hidden = !busy;
+  storyStatus.classList.toggle("error", error);
+  storyStatus.hidden = false;
+}
+
+async function runStory() {
+  if (storyBusy || !lastSummary) return;
+  const runId  = summaryRunId;
+  const author = storyAuthor.value;
+
+  storyBusy = true;
+  btnStory.disabled = true;
+  storyOutput.innerHTML = "";
+  setStoryStatus("Writing your romance… this can take up to a minute.", { busy: true });
+
+  try {
+    const { provider, apiKey, model } = await chrome.runtime.sendMessage({ type: "GET_API_CONFIG" });
+    if (!apiKey) {
+      setStoryStatus("No API key set. Click ⚙ Settings to add one.", { error: true });
+      return;
+    }
+
+    const { system, user } = JSON.parse(build_story_prompt(lastSummary, lastPageTitle, author));
+    const reply = await chrome.runtime.sendMessage({
+      type: "SUMMARIZE_PAGE",
+      payload: { system, user, provider, apiKey, model, maxTokens: STORY_MAX_TOKENS },
+    });
+
+    // The user summarized another page while the story was being written
+    if (runId !== summaryRunId) return;
+
+    if (reply?.error) {
+      setStoryStatus(`Could not write the story: ${reply.error}`, { error: true });
+      return;
+    }
+
+    // Rust parses the AI's JSON and returns escaped, ready-to-insert HTML
+    const out = JSON.parse(render_story_html(reply?.summary ?? "", author));
+    if (!out.ok) {
+      setStoryStatus(out.error, { error: true });
+      return;
+    }
+    storyStatus.hidden = true;
+    storyOutput.innerHTML = out.html;
+  } catch (e) {
+    if (runId === summaryRunId) setStoryStatus(`Something went wrong: ${e?.message ?? e}`, { error: true });
+  } finally {
+    storyBusy = false;
+    btnStory.disabled = false;
+  }
 }
 
 function showLoading(msg) {

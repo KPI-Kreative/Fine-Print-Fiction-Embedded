@@ -17,6 +17,7 @@ Built with **Rust + WebAssembly** for all processing logic and **OpenAI** for AI
 | **Offline Fallback** | Key sentences extracted by the WASM engine even without an API key |
 | **Word Count & Read Time** | Instant stats for every page |
 | **Model Choice** | Switch between `gpt-4o-mini`, `gpt-4o`, or `gpt-3.5-turbo` in settings |
+| **Romance Retelling** | Retells the summary as a chaptered romance in the style of Jane Austen, Charlotte Brontë, Elizabeth Gaskell, or a blend, with a plain "The real point" box per chapter and author cards linking to Wikipedia, Project Gutenberg, and Open Library |
 
 ---
 
@@ -71,6 +72,8 @@ Fine-Print-Fiction-Embedded/
 | Full panel HTML output | Rust (`render_summary_html`) |
 | Meta bar HTML output | Rust (`render_meta_html`) |
 | API key validation | Rust (`validate_api_key`) |
+| Romance retelling prompt | Rust (`story::build_story_prompt`) |
+| Story JSON parsing & HTML (chapters, author cards) | Rust (`story::render_story_html`) |
 | Browser API calls (tabs, storage, messaging) | JS (required by browser) |
 | DOM reads (`outerHTML`, `title`, `href`) | JS (required by browser) |
 | DOM writes (`innerHTML`, overlay element) | JS (required by browser) |
@@ -244,6 +247,16 @@ Your key is stored in `chrome.storage.sync` — it never leaves your browser exc
    - **Page Links** — every meaningful link on the page, clickable
    - **Word count** and **estimated reading time** in the top bar
 5. Click **📋 Copy** to copy the full AI summary to the clipboard
+
+### Retell as a romance
+
+1. Summarize a page first (needs an API key)
+2. Under **💌 Retell as a Romance**, pick a style: Jane Austen, Charlotte Brontë, Elizabeth Gaskell, or *Blend all three*
+3. Click **💌 Retell**. This makes a second AI call, so it only runs when you ask
+4. The story appears in 4–8 chapters, one per key point of the summary, in order. Each chapter ends with a **📌 The real point** box stating the actual term in plain language
+5. **✒️ About the Style** shows each author's dates, best-known novels, how their style was borrowed, and links to Wikipedia, Project Gutenberg, and Open Library
+
+Author facts and links are fixed in `wasm-engine/src/story.rs`, not written by the AI. The story is for entertainment; always check the summary and the original document.
 
 ### Split-screen view
 

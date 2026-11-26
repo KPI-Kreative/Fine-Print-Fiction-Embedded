@@ -197,6 +197,157 @@ body {
 
 .disclaimer strong { color: var(--text); }
 
+/* ── Romance retelling ────────────────────────────────────── */
+.story-view { padding-top: 0; }
+
+.story-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  font-size: 13px;
+}
+
+.story-bar label { color: var(--text-muted); }
+
+.story-bar select {
+  flex: 1;
+  min-width: 140px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font: inherit;
+  color: var(--text);
+}
+
+.btn:disabled { opacity: 0.55; cursor: wait; }
+
+.story-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.story-status[hidden] { display: none; }
+.story-status.error   { color: #b91c1c; }
+
+.spinner-sm { width: 18px; height: 18px; border-width: 2px; flex-shrink: 0; }
+
+.story-body { padding: 12px 14px; }
+
+.story-title {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 18px;
+  font-style: italic;
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.story-chapters {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.chapter-heading {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+
+.chapter-num {
+  display: block;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--brand);
+}
+
+.chapter-text p {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14px;
+  line-height: 1.7;
+  margin-bottom: 8px;
+}
+
+.real-point {
+  background: #f1f0ff;
+  border-left: 3px solid var(--brand);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.real-point-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand);
+  margin-bottom: 2px;
+}
+
+.real-point-section {
+  font-weight: 500;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.author-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.author-card + .author-card {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.author-name { font-size: 15px; }
+
+.author-years {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.author-known,
+.author-style,
+.author-borrowed {
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.author-known { color: var(--text-muted); }
+
+.author-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.author-link {
+  font-size: 12px;
+  color: var(--brand);
+  text-decoration: none;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 2px 10px;
+  background: var(--surface);
+}
+.author-link:hover { text-decoration: underline; }
+
 /* ── Result sections ──────────────────────────────────────── */
 .section {
   margin-bottom: 18px;
