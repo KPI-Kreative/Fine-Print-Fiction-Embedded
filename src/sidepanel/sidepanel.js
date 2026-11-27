@@ -360,9 +360,121 @@ async function runAiAndRender(result, resultJson, pageUrl, pageTitle) {
   }
 
   viewResult.innerHTML = render_summary_html(resultJson, aiSummaryMd, aiError);
+  if (aiSummaryMd) {
+    const title   = viewResult.querySelector("#section-ai .section-title");
+    const content = viewResult.querySelector("#section-ai .summary-content");
+    if (title && content) addSpeakButton(title, "Read summary aloud", () => content.innerText);
+  }
   showView("result");
   if (aiSummaryMd) btnCopy.hidden = false;
 }
+
+// ── Read aloud (browser text-to-speech) ───────────────────────────────────
+// Uses the Web Speech API: free, no permissions, and the text stays on the
+// user's device. Buttons are hidden if the browser has no speech support.
+const tts = "speechSynthesis" in window ? window.speechSynthesis : null;
+let speakingBtn = null;
+let speakToken  = 0;   // bumps on every start/stop so stale speech events are ignored
+
+function setSpeakState(btn, speaking) {
+  btn.textContent = speaking ? "⏹" : "🔊";
+  btn.setAttribute("aria-pressed", String(speaking));
+  btn.setAttribute("aria-label", speaking ? "Stop reading" : btn.dataset.label);
+  btn.title = speaking ? "Stop reading" : btn.dataset.label;
+}
+
+function stopSpeaking() {
+  speakToken++;
+  tts?.cancel();
+  if (speakingBtn) setSpeakState(speakingBtn, false);
+  speakingBtn = null;
+}
+
+// Stop only if the button being read sits inside `container`
+function stopSpeakingIn(container) {
+  if (speakingBtn && container.contains(speakingBtn)) stopSpeaking();
+}
+
+// Emoji would be read out by name ("pushpin"), so drop them
+function cleanForSpeech(text) {
+  return text.replace(/\p{Extended_Pictographic}|\uFE0F/gu, "").trim();
+}
+
+// Chrome stops long utterances after about 15 seconds, so speak the text
+// in sentence-sized pieces.
+function chunkText(text, max = 220) {
+  const parts  = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g) ?? [text];
+  const chunks = [];
+  let cur = "";
+  for (const part of parts) {
+    if (cur && (cur + part).length > max) { chunks.push(cur.trim()); cur = ""; }
+    cur += part;
+  }
+  if (cur.trim()) chunks.push(cur.trim());
+  return chunks.filter(Boolean);
+}
+
+function speak(btn, text) {
+  stopSpeaking();
+  const chunks = chunkText(cleanForSpeech(text));
+  if (!chunks.length) return;
+
+  const token = ++speakToken;
+  const done  = () => {
+    if (token !== speakToken) return;
+    setSpeakState(btn, false);
+    speakingBtn = null;
+  };
+
+  speakingBtn = btn;
+  setSpeakState(btn, true);
+  chunks.forEach((chunk, i) => {
+    const u = new SpeechSynthesisUtterance(chunk);
+    u.lang = document.documentElement.lang || "en";
+    u.onerror = done;
+    if (i === chunks.length - 1) u.onend = done;
+    tts.speak(u);
+  });
+}
+
+// Prepend a 🔊 toggle button to `parent`. `getText` is read at click time.
+function addSpeakButton(parent, label, getText) {
+  if (!tts) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "speak-btn";
+  btn.dataset.label = label;
+  setSpeakState(btn, false);
+  btn.addEventListener("click", () => {
+    if (speakingBtn === btn) stopSpeaking();
+    else speak(btn, getText());
+  });
+  parent.prepend(btn);
+}
+
+// One button per chapter: heading, story, then the real point
+function addStorySpeakButtons() {
+  storyOutput.querySelectorAll(".story-chapter").forEach((chapter, i) => {
+    const heading = chapter.querySelector(".chapter-heading");
+    if (!heading) return;
+    addSpeakButton(heading, `Read chapter ${i + 1} aloud`, () => {
+      // Heading text without the "Chapter N" label or the button itself
+      const copy = heading.cloneNode(true);
+      copy.querySelectorAll(".chapter-num, .speak-btn").forEach((el) => el.remove());
+      const title = copy.textContent.trim();
+      const story = chapter.querySelector(".chapter-text")?.innerText ?? "";
+      const point = chapter.querySelector(".real-point p")?.innerText ?? "";
+      return [
+        `Chapter ${i + 1}. ${title}`,
+        story,
+        point ? `The real point. ${point}` : "",
+      ].join("\n");
+    });
+  });
+}
+
+// Stop reading when the panel closes or navigates away
+window.addEventListener("pagehide", () => tts?.cancel());
 
 // ── View state ────────────────────────────────────────────────────────────
 function showView(name) {
@@ -394,6 +506,7 @@ function applyGenre() {
 }
 
 function resetStory() {
+  stopSpeakingIn(storyOutput);
   storyOutput.innerHTML = "";
   storyStatus.hidden    = true;
   storyStatus.classList.remove("error");
@@ -413,6 +526,7 @@ async function runStory() {
 
   storyBusy = true;
   btnStory.disabled = true;
+  stopSpeakingIn(storyOutput);
   storyOutput.innerHTML = "";
   setStoryStatus(`Writing your ${storyGenre.value}… this can take up to a minute.`, { busy: true });
 
@@ -445,6 +559,7 @@ async function runStory() {
     }
     storyStatus.hidden = true;
     storyOutput.innerHTML = out.html;
+    addStorySpeakButtons();
   } catch (e) {
     if (runId === summaryRunId) setStoryStatus(`Something went wrong: ${e?.message ?? e}`, { error: true });
   } finally {
@@ -454,6 +569,7 @@ async function runStory() {
 }
 
 function showLoading(msg) {
+  stopSpeaking(); // the text being read is about to be replaced
   setLoadingMsg(msg);
   showView("loading");
 }

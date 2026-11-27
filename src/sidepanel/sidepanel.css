@@ -281,6 +281,28 @@ body {
   gap: 18px;
 }
 
+/* Read-aloud toggle on the summary title and each chapter heading */
+.speak-btn {
+  float: right;
+  margin-left: 8px;
+  padding: 1px 8px;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  cursor: pointer;
+}
+.speak-btn:hover { border-color: var(--brand); }
+.speak-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.speak-btn[aria-pressed="true"] {
+  color: #fff;
+  background: var(--brand);
+  border-color: var(--brand);
+}
+
 .chapter-heading {
   font-family: Georgia, "Times New Roman", serif;
   font-size: 15px;
