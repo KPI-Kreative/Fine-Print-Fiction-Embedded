@@ -293,6 +293,82 @@ body {
   gap: 18px;
 }
 
+/* ── Original clause (matched locally) under each chapter ──── */
+.clause {
+  position: relative;           /* anchors the ⓘ tooltip */
+  margin-top: 8px;
+  font-size: calc(13px * var(--text-scale));
+}
+.clause summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--brand);
+  font-weight: 600;
+}
+.clause summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.clause-none { display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
+
+.clause-body {
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.clause-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.clause-section,
+.clause-strength {
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.clause-strong   { color: #047857; border-color: #a7f3d0; }
+.clause-possible { color: #92400e; border-color: #fde68a; }
+.clause-weak     { color: #b91c1c; border-color: #fecaca; }
+
+.clause-text {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.clause-text mark { background: #fef3c7; color: inherit; padding: 0 1px; }
+
+/* ⓘ explanation: shown on hover and on keyboard focus.
+   Positioned against .clause (not the icon) so it spans the card width. */
+.info-tip {
+  color: var(--text-muted);
+  font-weight: 400;
+  cursor: help;
+  border-radius: 50%;
+}
+.info-tip:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.info-tip:hover::after,
+.info-tip:focus::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 20;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--brand-dark);
+  color: #fff;
+  font-size: calc(11.5px * var(--text-scale));
+  font-weight: 400;
+  line-height: 1.45;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
 /* Read-aloud toggle on the summary title and each chapter heading */
 .speak-btn {
   float: right;

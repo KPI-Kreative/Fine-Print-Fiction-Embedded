@@ -58,6 +58,8 @@ const MAX_PROMPT_CHARS = 40000;
 let wasmReady      = false;
 let lastSummary    = "";
 let lastPageTitle  = "";
+let lastSourceText = "";    // document text the summary was made from (kept in memory only)
+let lastClauses    = [];    // per chapter: matched clause {start, end, section, text, ...} or null
 let summaryRunId   = 0;     // bumps on every Summarize; stale story replies are dropped
 let storyBusy      = false;
 let pendingRun     = false; // true if user clicked before WASM finished loading
@@ -333,6 +335,7 @@ async function runAiAndRender(result, resultJson, pageUrl, pageTitle) {
   summaryRunId++;
   lastSummary   = "";
   lastPageTitle = pageTitle ?? "";
+  lastSourceText = result.prompt_text ?? "";
   btnCopy.hidden = true;
   resetStory();
   const { provider, apiKey, model } = await chrome.runtime.sendMessage({ type: "GET_API_CONFIG" });
@@ -539,6 +542,7 @@ function applyGenre() {
 function resetStory() {
   stopSpeakingIn(storyOutput);
   storyOutput.innerHTML = "";
+  lastClauses = [];
   storyStatus.hidden    = true;
   storyStatus.classList.remove("error");
 }
@@ -583,13 +587,15 @@ async function runStory() {
     }
 
     // Rust parses the AI's JSON and returns escaped, ready-to-insert HTML
-    const out = JSON.parse(render_story_html(reply?.summary ?? "", author));
+    // Rust also matches each chapter to its closest clause in the source text
+    const out = JSON.parse(render_story_html(reply?.summary ?? "", author, lastSourceText));
     if (!out.ok) {
       setStoryStatus(out.error, { error: true });
       return;
     }
     storyStatus.hidden = true;
     storyOutput.innerHTML = out.html;
+    lastClauses = out.clauses ?? [];
     addStorySpeakButtons();
   } catch (e) {
     if (runId === summaryRunId) setStoryStatus(`Something went wrong: ${e?.message ?? e}`, { error: true });

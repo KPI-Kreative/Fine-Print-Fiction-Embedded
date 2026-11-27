@@ -12,7 +12,13 @@
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
+use crate::clause::{ClauseIndex, ClauseMatch};
 use crate::{escape_attr, escape_html_inner, inline_format};
+
+/// Shown on hover/focus of the ⓘ next to each original-clause link.
+const CLAUSE_TIP: &str = "To save AI tokens, this clause is found on your device by \
+matching the real point against the document's text. It shows the closest passage, so \
+accuracy may vary. Check the full document before relying on it.";
 
 /// Maximum chapters rendered, even if the AI returns more.
 const MAX_CHAPTERS: usize = 10;
@@ -345,7 +351,66 @@ fn render_author_card(author: &Author, note: Option<&str>) -> String {
     )
 }
 
-fn render_story_doc(doc: &StoryDoc, authors: &[&Author]) -> String {
+fn escape_with_breaks(s: &str) -> String {
+    escape_html_inner(s).replace('\n', "<br>")
+}
+
+fn info_tip() -> String {
+    format!(
+        r#"<span class="info-tip" tabindex="0" role="note" aria-label="{tip}" data-tip="{tip}">ⓘ</span>"#,
+        tip = escape_attr(CLAUSE_TIP)
+    )
+}
+
+/// Collapsible box with the matched clause, best sentence highlighted.
+fn render_clause(m: Option<&ClauseMatch>) -> String {
+    let Some(m) = m else {
+        return format!(
+            r#"<div class="clause clause-none"><span>📜 No matching clause found in the document text.</span>{}</div>"#,
+            info_tip()
+        );
+    };
+    let (label, class) = match m.strength {
+        "strong"   => ("Close match", "clause-strong"),
+        "possible" => ("Possible match", "clause-possible"),
+        _          => ("Weak match: may not be the right clause", "clause-weak"),
+    };
+    let section = if m.section.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<span class="clause-section">{}</span>"#, escape_html_inner(&m.section))
+    };
+    // Offsets are byte positions inside m.text, on sentence (char) boundaries
+    let (hs, he) = (m.highlight_start - m.start, m.highlight_end - m.start);
+    format!(
+        r#"<details class="clause"><summary><span class="clause-toggle">📜 Read the original clause</span>{tip}</summary><div class="clause-body"><div class="clause-meta">{section}<span class="clause-strength {class}">{label}</span></div><blockquote class="clause-text">{before}<mark>{hl}</mark>{after}</blockquote></div></details>"#,
+        tip     = info_tip(),
+        section = section,
+        class   = class,
+        label   = label,
+        before  = escape_with_breaks(&m.text[..hs]),
+        hl      = escape_with_breaks(&m.text[hs..he]),
+        after   = escape_with_breaks(&m.text[he..]),
+    )
+}
+
+/// Match every chapter to a clause. Returns one entry per chapter, or an
+/// empty list when there is no source text (clause boxes are then omitted).
+fn match_chapters(doc: &StoryDoc, source_text: &str) -> Vec<Option<ClauseMatch>> {
+    if source_text.trim().is_empty() {
+        return Vec::new();
+    }
+    let index = ClauseIndex::new(source_text);
+    doc.chapters
+        .iter()
+        .map(|ch| {
+            let point = if ch.real_point.trim().is_empty() { &ch.heading } else { &ch.real_point };
+            index.find(point, &format!("{} {}", ch.heading, ch.summary_section))
+        })
+        .collect()
+}
+
+fn render_story_doc(doc: &StoryDoc, authors: &[&Author], clauses: &[Option<ClauseMatch>]) -> String {
     let mut html = String::new();
 
     // ── Story ────────────────────────────────────────────────
@@ -358,7 +423,7 @@ fn render_story_doc(doc: &StoryDoc, authors: &[&Author]) -> String {
     }
     html.push_str(r#"<ol class="story-chapters">"#);
     for (i, ch) in doc.chapters.iter().enumerate() {
-        html.push_str(r#"<li class="story-chapter">"#);
+        html.push_str(&format!(r#"<li class="story-chapter" data-chapter="{}">"#, i));
         html.push_str(&format!(
             r#"<h4 class="chapter-heading"><span class="chapter-num">Chapter {}</span>{}</h4>"#,
             i + 1,
@@ -375,6 +440,9 @@ fn render_story_doc(doc: &StoryDoc, authors: &[&Author]) -> String {
                 r#"<div class="real-point"><div class="real-point-label">📌 The real point{}</div><p>{}</p></div>"#,
                 section, inline_format(ch.real_point.trim())
             ));
+        }
+        if let Some(m) = clauses.get(i) {
+            html.push_str(&render_clause(m.as_ref()));
         }
         html.push_str("</li>");
     }
@@ -395,14 +463,27 @@ fn render_story_doc(doc: &StoryDoc, authors: &[&Author]) -> String {
     html
 }
 
-/// Parse the AI's story reply and render it.
-/// Returns `{ "ok": bool, "html": string, "error": string }` as JSON.
+/// Parse the AI's story reply and render it. `source_text` is the document
+/// text the summary was made from; each chapter is matched to its closest
+/// clause in it (pass "" to skip matching).
+///
+/// Returns `{ "ok": bool, "html": string, "error": string, "clauses": [...] }`
+/// as JSON. `clauses` has one entry per rendered chapter (null if no match)
+/// with byte offsets into `source_text`, for the redline feature.
 #[wasm_bindgen]
-pub fn render_story_html(ai_text: &str, author_key: &str) -> String {
+pub fn render_story_html(ai_text: &str, author_key: &str, source_text: &str) -> String {
     let authors = selected_authors(author_key);
     let out = match parse_story(ai_text) {
-        Ok(doc) => serde_json::json!({ "ok": true,  "html": render_story_doc(&doc, &authors), "error": "" }),
-        Err(e)  => serde_json::json!({ "ok": false, "html": "", "error": e }),
+        Ok(doc) => {
+            let clauses = match_chapters(&doc, source_text);
+            serde_json::json!({
+                "ok": true,
+                "html": render_story_doc(&doc, &authors, &clauses),
+                "error": "",
+                "clauses": clauses,
+            })
+        }
+        Err(e) => serde_json::json!({ "ok": false, "html": "", "error": e, "clauses": [] }),
     };
     out.to_string()
 }
@@ -485,7 +566,7 @@ Enjoy!"#.to_string()
     fn test_adventure_render_heading_and_cards() {
         let reply = r#"{"chapters":[{"story":"Once."}],"style_notes":[{"author":"sun tzu","note":"Know your terms."}]}"#;
         let out: serde_json::Value =
-            serde_json::from_str(&render_story_html(reply, "blend-adventure")).unwrap();
+            serde_json::from_str(&render_story_html(reply, "blend-adventure", "")).unwrap();
         let html = out["html"].as_str().unwrap();
         assert!(html.contains("Adventure Retelling"));
         assert!(!html.contains("Romance Retelling"));
@@ -496,7 +577,7 @@ Enjoy!"#.to_string()
     #[test]
     fn test_render_story_html_ok() {
         let out: serde_json::Value =
-            serde_json::from_str(&render_story_html(&sample_reply(), "austen")).unwrap();
+            serde_json::from_str(&render_story_html(&sample_reply(), "austen", "")).unwrap();
         assert_eq!(out["ok"], true);
         let html = out["html"].as_str().unwrap();
         // Fenced JSON parsed, blank chapter dropped
@@ -519,10 +600,45 @@ Enjoy!"#.to_string()
     }
 
     #[test]
+    fn test_render_story_html_with_clauses() {
+        let source = "1. Fees The Client pays a fee of $5,000 within 30 days.\n\
+2. Privacy The <Company> keeps data for 2 years.";
+        let reply = r#"{"chapters":[
+            {"heading":"A Price","story":"Once.","real_point":"You pay **$5,000** within 30 days."},
+            {"heading":"Secrets","story":"Twice.","real_point":"Data is kept for 2 years."},
+            {"heading":"Nothing","story":"Thrice.","real_point":"Zebras play xylophones."}
+        ]}"#;
+        let out: serde_json::Value =
+            serde_json::from_str(&render_story_html(reply, "austen", source)).unwrap();
+        let html = out["html"].as_str().unwrap();
+
+        // One clause box per chapter, tooltip present, source text escaped
+        assert_eq!(html.matches(r#"<details class="clause">"#).count(), 2);
+        assert!(html.contains("No matching clause found"));
+        assert!(html.contains("<mark>1. Fees The Client pays a fee of $5,000 within 30 days.</mark>"));
+        assert!(html.contains("&lt;Company&gt;"));
+        assert!(html.contains("To save AI tokens"));
+        assert!(html.contains("Section 1"));
+
+        // Structured clause data for the redline feature
+        let clauses = out["clauses"].as_array().unwrap();
+        assert_eq!(clauses.len(), 3);
+        assert_eq!(clauses[0]["section"], "Section 1");
+        let (s, e) = (clauses[1]["start"].as_u64().unwrap() as usize, clauses[1]["end"].as_u64().unwrap() as usize);
+        assert!(source[s..e].contains("2 years"));
+        assert!(clauses[2].is_null());
+
+        // No source text: no clause boxes at all
+        let out: serde_json::Value =
+            serde_json::from_str(&render_story_html(reply, "austen", "")).unwrap();
+        assert!(!out["html"].as_str().unwrap().contains("clause"));
+    }
+
+    #[test]
     fn test_render_story_html_errors() {
         for bad in ["no json here", "{\"title\": \"cut off", "{\"chapters\": []}"] {
             let out: serde_json::Value =
-                serde_json::from_str(&render_story_html(bad, "austen")).unwrap();
+                serde_json::from_str(&render_story_html(bad, "austen", "")).unwrap();
             assert_eq!(out["ok"], false, "should fail: {bad}");
             assert!(!out["error"].as_str().unwrap().is_empty());
         }
@@ -532,7 +648,7 @@ Enjoy!"#.to_string()
     fn test_blend_renders_three_cards() {
         let reply = r#"{"chapters":[{"story":"Once."}],"style_notes":[{"author":"Brontë","note":"Reader, I signed."}]}"#;
         let out: serde_json::Value =
-            serde_json::from_str(&render_story_html(reply, "blend")).unwrap();
+            serde_json::from_str(&render_story_html(reply, "blend", "")).unwrap();
         let html = out["html"].as_str().unwrap();
         assert_eq!(html.matches(r#"class="author-card""#).count(), 3);
         assert!(html.contains("Reader, I signed."));

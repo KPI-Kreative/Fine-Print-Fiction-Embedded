@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 /// Romance retelling: `build_story_prompt()` and `render_story_html()`.
+pub mod clause;
 pub mod story;
 
 // ── Helper: lazy selector ────────────────────────────────────────────────────
