@@ -79,14 +79,28 @@
   <!-- ── Romance retelling (shown after an AI summary) ────── -->
   <div id="view-story" class="view story-view" hidden>
     <section class="section story-controls">
-      <h2 class="section-title">💌 Retell as a Romance</h2>
+      <h2 class="section-title" id="story-heading">💌 Retell as a Romance</h2>
       <div class="story-bar">
+        <label for="story-genre">Genre</label>
+        <select id="story-genre">
+          <option value="romance">💌 Romance</option>
+          <option value="adventure">🧭 Adventure</option>
+        </select>
         <label for="story-author">In the style of</label>
         <select id="story-author">
-          <option value="austen">Jane Austen</option>
-          <option value="bronte">Charlotte Brontë</option>
-          <option value="gaskell">Elizabeth Gaskell</option>
-          <option value="blend">Blend all three</option>
+          <optgroup label="Romance" data-genre="romance">
+            <option value="austen">Jane Austen</option>
+            <option value="bronte">Charlotte Brontë</option>
+            <option value="gaskell">Elizabeth Gaskell</option>
+            <option value="blend">Blend all three</option>
+          </optgroup>
+          <optgroup label="Adventure" data-genre="adventure" hidden disabled>
+            <option value="lovecraft">H. P. Lovecraft</option>
+            <option value="doyle">Arthur Conan Doyle</option>
+            <option value="london">Jack London</option>
+            <option value="suntzu">Sun Tzu</option>
+            <option value="blend-adventure">Blend all four</option>
+          </optgroup>
         </select>
         <button id="btn-story" class="btn btn-primary">💌 Retell</button>
       </div>

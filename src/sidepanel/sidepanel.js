@@ -39,6 +39,8 @@ const errorMsg    = document.getElementById("error-msg");
 
 const viewStory      = document.getElementById("view-story");
 const storyAuthor    = document.getElementById("story-author");
+const storyGenre     = document.getElementById("story-genre");
+const storyHeading   = document.getElementById("story-heading");
 const btnStory       = document.getElementById("btn-story");
 const storyStatus    = document.getElementById("story-status");
 const storyStatusMsg = document.getElementById("story-status-msg");
@@ -124,6 +126,7 @@ fileUpload.addEventListener("change", async () => {
   }
 });
 btnStory.addEventListener("click", runStory);
+storyGenre.addEventListener("change", applyGenre);
 document.getElementById("btn-close").addEventListener("click", closePanel);
 
 // Close the panel in whichever container it is running in.
@@ -371,7 +374,25 @@ function showView(name) {
   viewStory.hidden   = name !== "result" || !lastSummary;
 }
 
-// ── Romance retelling ─────────────────────────────────────────────────────
+// ── Story retelling (romance or adventure) ────────────────────────────────
+const GENRE_LABELS = {
+  romance:   { heading: "💌 Retell as a Romance",    button: "💌 Retell" },
+  adventure: { heading: "🧭 Retell as an Adventure", button: "🧭 Retell" },
+};
+
+// Show only the authors for the chosen genre and select the first one
+function applyGenre() {
+  const genre = storyGenre.value;
+  for (const group of storyAuthor.querySelectorAll("optgroup")) {
+    const match = group.dataset.genre === genre;
+    group.hidden   = !match;
+    group.disabled = !match;
+  }
+  storyAuthor.value = storyAuthor.querySelector(`optgroup[data-genre="${genre}"] option`).value;
+  storyHeading.textContent = GENRE_LABELS[genre].heading;
+  btnStory.textContent     = GENRE_LABELS[genre].button;
+}
+
 function resetStory() {
   storyOutput.innerHTML = "";
   storyStatus.hidden    = true;
@@ -393,7 +414,7 @@ async function runStory() {
   storyBusy = true;
   btnStory.disabled = true;
   storyOutput.innerHTML = "";
-  setStoryStatus("Writing your romance… this can take up to a minute.", { busy: true });
+  setStoryStatus(`Writing your ${storyGenre.value}… this can take up to a minute.`, { busy: true });
 
   try {
     const { provider, apiKey, model } = await chrome.runtime.sendMessage({ type: "GET_API_CONFIG" });

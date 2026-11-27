@@ -1,5 +1,5 @@
-//! Romance retelling — turns the AI summary into a serialized romance story
-//! in the style of a public-domain author, and renders it with author cards.
+//! Story retelling — turns the AI summary into a serialized romance or adventure
+//! story in the style of a public-domain author, and renders it with author cards.
 //!
 //! Exports:
 //!   * `build_story_prompt()` – system + user prompt JSON for the AI
@@ -20,6 +20,8 @@ const MAX_CHAPTERS: usize = 10;
 pub struct Author {
     /// Value used by the side-panel picker.
     pub key: &'static str,
+    /// "romance" or "adventure".
+    pub genre: &'static str,
     /// Lower-case fragment used to match the AI's style notes to an author.
     pub match_token: &'static str,
     pub name: &'static str,
@@ -34,9 +36,10 @@ pub struct Author {
     pub open_library: &'static str,
 }
 
-pub const AUTHORS: [Author; 3] = [
+pub const AUTHORS: [Author; 7] = [
     Author {
         key: "austen",
+        genre: "romance",
         match_token: "austen",
         name: "Jane Austen",
         years: "1775–1817",
@@ -54,6 +57,7 @@ pub const AUTHORS: [Author; 3] = [
     },
     Author {
         key: "bronte",
+        genre: "romance",
         match_token: "bront",
         name: "Charlotte Brontë",
         years: "1816–1855",
@@ -71,6 +75,7 @@ pub const AUTHORS: [Author; 3] = [
     },
     Author {
         key: "gaskell",
+        genre: "romance",
         match_token: "gaskell",
         name: "Elizabeth Gaskell",
         years: "1810–1865",
@@ -86,18 +91,93 @@ pub const AUTHORS: [Author; 3] = [
         gutenberg: "https://www.gutenberg.org/ebooks/search/?query=Elizabeth+Gaskell",
         open_library: "https://openlibrary.org/authors/OL113828A",
     },
+    Author {
+        key: "lovecraft",
+        genre: "adventure",
+        match_token: "lovecraft",
+        name: "H. P. Lovecraft",
+        years: "1890–1937",
+        known_for: "The Call of Cthulhu, At the Mountains of Madness, The Shadow over Innsmouth",
+        style: "Cosmic dread and slow-building mystery. A learned, anxious narrator \
+                uncovers something vast and ancient, and ornate, archaic prose makes \
+                the unknown feel larger than the people facing it.",
+        prompt_style: "H. P. Lovecraft: a learned, uneasy first-person narrator piecing \
+                together a discovery from old records and strange evidence; ornate, \
+                archaic vocabulary; slow-building dread of something vast and ancient; \
+                suggestion rather than gore; an expedition into the unknown.",
+        wikipedia: "https://en.wikipedia.org/wiki/H._P._Lovecraft",
+        gutenberg: "https://www.gutenberg.org/ebooks/search/?query=H.+P.+Lovecraft",
+        open_library: "https://openlibrary.org/search?author=H.+P.+Lovecraft",
+    },
+    Author {
+        key: "doyle",
+        genre: "adventure",
+        match_token: "doyle",
+        name: "Arthur Conan Doyle",
+        years: "1859–1930",
+        known_for: "The Adventures of Sherlock Holmes, The Hound of the Baskervilles, The Lost World",
+        style: "Clear, brisk detective storytelling. A loyal companion narrates while a \
+                brilliant investigator notices small details, reasons step by step, \
+                and explains the solution at the end.",
+        prompt_style: "Arthur Conan Doyle: a loyal, observant narrator in the manner of Dr. \
+                Watson recounting a case; a brilliant investigator who notices small \
+                details and explains each deduction step by step; Victorian settings of \
+                fog, telegrams and hansom cabs; brisk pacing; a satisfying reveal.",
+        wikipedia: "https://en.wikipedia.org/wiki/Arthur_Conan_Doyle",
+        gutenberg: "https://www.gutenberg.org/ebooks/search/?query=Arthur+Conan+Doyle",
+        open_library: "https://openlibrary.org/search?author=Arthur+Conan+Doyle",
+    },
+    Author {
+        key: "london",
+        genre: "adventure",
+        match_token: "london",
+        name: "Jack London",
+        years: "1876–1916",
+        known_for: "The Call of the Wild, White Fang, To Build a Fire, The Sea-Wolf",
+        style: "Lean, muscular prose about survival. Harsh wilderness, cold and hunger \
+                test the characters, and the story shows what endurance and good \
+                judgment cost.",
+        prompt_style: "Jack London: lean, muscular, direct prose; harsh frontier \
+                wilderness of snow, sea and trail; survival against cold, hunger and \
+                distance; unsentimental naturalism where bad judgment is punished; \
+                strong physical detail and a driving pace.",
+        wikipedia: "https://en.wikipedia.org/wiki/Jack_London",
+        gutenberg: "https://www.gutenberg.org/ebooks/search/?query=Jack+London",
+        open_library: "https://openlibrary.org/search?author=Jack+London",
+    },
+    Author {
+        key: "suntzu",
+        genre: "adventure",
+        match_token: "tzu",
+        name: "Sun Tzu",
+        years: "c. 5th century BC",
+        known_for: "The Art of War",
+        style: "Short, strategic maxims about preparation, terrain, timing and \
+                knowing yourself and your opponent. A campaign is won by planning \
+                before the battle begins.",
+        prompt_style: "Sun Tzu (The Art of War): calm, aphoristic maxims on strategy; a \
+                campaign framed as preparation, terrain, timing and knowing both \
+                yourself and your opponent; victory through planning rather than \
+                force; each chapter can open or close with a short maxim in the \
+                manner of the Art of War, written fresh and not quoted.",
+        wikipedia: "https://en.wikipedia.org/wiki/Sun_Tzu",
+        gutenberg: "https://www.gutenberg.org/ebooks/search/?query=Sun+Tzu",
+        open_library: "https://openlibrary.org/search?author=Sun+Tzu",
+    },
 ];
 
-/// Authors for a picker value. "blend" returns all three; anything unknown
-/// falls back to Austen.
+/// Authors for a picker value. "blend" returns the three romance authors,
+/// "blend-adventure" the four adventure authors; anything unknown falls back
+/// to Austen.
 pub fn selected_authors(author_key: &str) -> Vec<&'static Author> {
     let key = author_key.trim().to_lowercase();
-    if key == "blend" {
-        return AUTHORS.iter().collect();
+    match key.as_str() {
+        "blend"           => return AUTHORS.iter().filter(|a| a.genre == "romance").collect(),
+        "blend-adventure" => return AUTHORS.iter().filter(|a| a.genre == "adventure").collect(),
+        _ => {}
     }
     vec![AUTHORS.iter().find(|a| a.key == key).unwrap_or(&AUTHORS[0])]
 }
-
 // ============================================================================
 // Prompt
 // ============================================================================
@@ -107,28 +187,36 @@ pub fn selected_authors(author_key: &str) -> Vec<&'static Author> {
 #[wasm_bindgen]
 pub fn build_story_prompt(summary_md: &str, page_title: &str, author_key: &str) -> String {
     let authors = selected_authors(author_key);
+    let genre = authors[0].genre;
 
     let style = if authors.len() == 1 {
         format!("Write in the manner of {}", authors[0].prompt_style)
     } else {
         let voices: Vec<String> = authors.iter().map(|a| format!("- {}", a.prompt_style)).collect();
         format!(
-            "Blend these three voices. Let each chapter lean on whichever voice suits \
+            "Blend these {} voices. Let each chapter lean on whichever voice suits \
              its point best, and use each voice at least once:\n{}",
+            authors.len(),
             voices.join("\n")
         )
     };
 
     let keys: Vec<&str> = authors.iter().map(|a| a.key).collect();
 
+    let casting = if genre == "adventure" {
+        "for example, a careful Commission as the expedition's patron and a Consultant as \
+the guide hired to lead it"
+    } else {
+        "for example, a careful Commission as a guardian and a Consultant as a suitor"
+    };
+
     let system = format!(
-        "You retell the fine print of a document as a short serialized romance, so the \
+        "You retell the fine print of a document as a short serialized {genre} story, so the \
 reader is entertained and also remembers what the document requires of them.\n\n\
 Style:\n{style}\n\
 Write original prose in that manner. Do not quote or copy passages from the author's novels.\n\n\
 Story rules:\n\
-- Turn the parties into characters (for example, a careful Commission as a guardian and a \
-Consultant as a suitor). Keep the same characters in every chapter.\n\
+- Turn the parties into characters ({casting}). Keep the same characters in every chapter.\n\
 - Write 4 to 8 chapters. Each chapter retells exactly one key point from the summary, in the \
 summary's order. Cover what must be done, money, benefits, and the risks of not complying. \
 Give points about money priority.\n\
@@ -146,6 +234,8 @@ Respond with only a JSON object, with no Markdown code fences, in exactly this s
 story borrowed that author's style\"}}]}}\n\
 style_notes must contain one entry for each of these author keys: {keys}.",
         style = style,
+        genre = genre,
+        casting = casting,
         keys = keys.join(", "),
     );
 
@@ -260,7 +350,8 @@ fn render_story_doc(doc: &StoryDoc, authors: &[&Author]) -> String {
 
     // ── Story ────────────────────────────────────────────────
     html.push_str(r#"<section class="section" id="section-story">"#);
-    html.push_str(r#"<h2 class="section-title">💌 Romance Retelling</h2>"#);
+    let heading = if authors[0].genre == "adventure" { "🧭 Adventure Retelling" } else { "💌 Romance Retelling" };
+    html.push_str(&format!(r#"<h2 class="section-title">{}</h2>"#, heading));
     html.push_str(r#"<div class="story-body">"#);
     if !doc.title.trim().is_empty() {
         html.push_str(&format!(r#"<h3 class="story-title">{}</h3>"#, inline_format(doc.title.trim())));
@@ -363,6 +454,43 @@ Enjoy!"#.to_string()
         for name in ["Jane Austen", "Charlotte Brontë", "Elizabeth Gaskell"] {
             assert!(system.contains(name), "missing {name}");
         }
+    }
+
+    #[test]
+    fn test_adventure_authors_and_prompt() {
+        assert_eq!(selected_authors("lovecraft")[0].name, "H. P. Lovecraft");
+        assert_eq!(selected_authors("suntzu")[0].genre, "adventure");
+        assert_eq!(selected_authors("blend-adventure").len(), 4);
+        // The romance blend must not pick up adventure authors
+        assert!(selected_authors("blend").iter().all(|a| a.genre == "romance"));
+
+        let json = build_story_prompt("## Costs\n- **$5,000** cap", "Contract", "doyle");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let system = v["system"].as_str().unwrap();
+        assert!(system.contains("serialized adventure story"));
+        assert!(system.contains("Arthur Conan Doyle"));
+        assert!(!system.contains("romance"));
+        assert!(!system.contains("Jane Austen"));
+
+        let blend = build_story_prompt("x", "y", "blend-adventure");
+        let v: serde_json::Value = serde_json::from_str(&blend).unwrap();
+        let system = v["system"].as_str().unwrap();
+        for name in ["Lovecraft", "Conan Doyle", "Jack London", "Sun Tzu"] {
+            assert!(system.contains(name), "missing {name}");
+        }
+        assert!(system.contains("suntzu"));
+    }
+
+    #[test]
+    fn test_adventure_render_heading_and_cards() {
+        let reply = r#"{"chapters":[{"story":"Once."}],"style_notes":[{"author":"sun tzu","note":"Know your terms."}]}"#;
+        let out: serde_json::Value =
+            serde_json::from_str(&render_story_html(reply, "blend-adventure")).unwrap();
+        let html = out["html"].as_str().unwrap();
+        assert!(html.contains("Adventure Retelling"));
+        assert!(!html.contains("Romance Retelling"));
+        assert_eq!(html.matches(r#"class="author-card""#).count(), 4);
+        assert!(html.contains("Know your terms."));
     }
 
     #[test]
