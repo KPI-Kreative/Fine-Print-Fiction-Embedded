@@ -369,6 +369,37 @@ async function runAiAndRender(result, resultJson, pageUrl, pageTitle) {
   if (aiSummaryMd) btnCopy.hidden = false;
 }
 
+// ── Text size ─────────────────────────────────────────────────────────────
+// Every font size in sidepanel.css is multiplied by --text-scale.
+// The choice is saved so it carries over to the next time the panel opens.
+const TEXT_SCALES = [1, 1.15, 1.3, 1.5, 1.75];
+const btnTextSmaller = document.getElementById("btn-text-smaller");
+const btnTextLarger  = document.getElementById("btn-text-larger");
+let textScaleIndex = 0;
+
+function applyTextScale(index) {
+  textScaleIndex = Math.max(0, Math.min(TEXT_SCALES.length - 1, index));
+  document.documentElement.style.setProperty("--text-scale", TEXT_SCALES[textScaleIndex]);
+  btnTextSmaller.disabled = textScaleIndex === 0;
+  btnTextLarger.disabled  = textScaleIndex === TEXT_SCALES.length - 1;
+  const pct = Math.round(TEXT_SCALES[textScaleIndex] * 100);
+  btnTextSmaller.title = btnTextLarger.title = `Text size: ${pct}%`;
+}
+
+function changeTextScale(step) {
+  applyTextScale(textScaleIndex + step);
+  chrome.storage.local.set({ text_scale: TEXT_SCALES[textScaleIndex] });
+}
+
+btnTextSmaller.addEventListener("click", () => changeTextScale(-1));
+btnTextLarger.addEventListener("click",  () => changeTextScale(+1));
+
+applyTextScale(0);
+chrome.storage.local.get("text_scale").then(({ text_scale }) => {
+  const saved = TEXT_SCALES.indexOf(text_scale);
+  if (saved > 0) applyTextScale(saved);
+});
+
 // ── Read aloud (browser text-to-speech) ───────────────────────────────────
 // Uses the Web Speech API: free, no permissions, and the text stays on the
 // user's device. Buttons are hidden if the browser has no speech support.
