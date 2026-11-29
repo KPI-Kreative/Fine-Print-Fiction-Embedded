@@ -69,8 +69,9 @@
         <select id="story-genre">
           <option value="romance">💌 Romance</option>
           <option value="adventure">🧭 Adventure</option>
+          <option value="manga">🎌 Manga</option>
         </select>
-        <label for="story-author">In the style of</label>
+        <label for="story-author" id="story-author-label">In the style of</label>
         <select id="story-author">
           <optgroup label="Romance" data-genre="romance">
             <option value="austen">Jane Austen</option>
@@ -84,6 +85,10 @@
             <option value="london">Jack London</option>
             <option value="suntzu">Sun Tzu</option>
             <option value="blend-adventure">Blend all four</option>
+          </optgroup>
+          <!-- Manga has one style; the picker is hidden for it -->
+          <optgroup label="Manga" data-genre="manga" hidden disabled>
+            <option value="manga">Manga panels</option>
           </optgroup>
         </select>
         <button id="btn-story" class="btn btn-primary">💌 Retell</button>

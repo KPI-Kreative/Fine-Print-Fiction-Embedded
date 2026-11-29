@@ -13,6 +13,7 @@ use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
 use crate::clause::{ClauseIndex, ClauseMatch};
+use crate::manga;
 use crate::{escape_attr, escape_html_inner, inline_format};
 
 /// Shown on hover/focus of the ⓘ next to each original-clause link.
@@ -192,6 +193,9 @@ pub fn selected_authors(author_key: &str) -> Vec<&'static Author> {
 /// Returns `{ "system": ..., "user": ... }` as a JSON string.
 #[wasm_bindgen]
 pub fn build_story_prompt(summary_md: &str, page_title: &str, author_key: &str) -> String {
+    if manga::is_manga(author_key) {
+        return manga::build_prompt(summary_md, page_title);
+    }
     let authors = selected_authors(author_key);
     let genre = authors[0].genre;
 
@@ -289,7 +293,7 @@ struct StyleNote {
 
 /// Pull the JSON object out of an AI reply. Models sometimes wrap it in
 /// ```json fences or add a sentence before or after it.
-fn extract_json_object(text: &str) -> Option<&str> {
+pub(crate) fn extract_json_object(text: &str) -> Option<&str> {
     let start = text.find('{')?;
     let end   = text.rfind('}')?;
     if end <= start { return None; }
@@ -363,7 +367,7 @@ fn info_tip() -> String {
 }
 
 /// Collapsible box with the matched clause, best sentence highlighted.
-fn render_clause(m: Option<&ClauseMatch>) -> String {
+pub(crate) fn render_clause(m: Option<&ClauseMatch>) -> String {
     let Some(m) = m else {
         return format!(
             r#"<div class="clause clause-none"><span>📜 No matching clause found in the document text.</span>{}</div>"#,
@@ -394,20 +398,46 @@ fn render_clause(m: Option<&ClauseMatch>) -> String {
     )
 }
 
-/// Match every chapter to a clause. Returns one entry per chapter, or an
-/// empty list when there is no source text (clause boxes are then omitted).
-fn match_chapters(doc: &StoryDoc, source_text: &str) -> Vec<Option<ClauseMatch>> {
+/// Match each `(heading, summary_section, real_point)` to a clause. Returns
+/// one entry per item, or an empty list when there is no source text (clause
+/// boxes are then omitted).
+pub(crate) fn match_points<'a>(
+    items: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+    source_text: &str,
+) -> Vec<Option<ClauseMatch>> {
     if source_text.trim().is_empty() {
         return Vec::new();
     }
     let index = ClauseIndex::new(source_text);
-    doc.chapters
-        .iter()
-        .map(|ch| {
-            let point = if ch.real_point.trim().is_empty() { &ch.heading } else { &ch.real_point };
-            index.find(point, &format!("{} {}", ch.heading, ch.summary_section))
+    items
+        .map(|(heading, section, real_point)| {
+            let point = if real_point.trim().is_empty() { heading } else { real_point };
+            index.find(point, &format!("{} {}", heading, section))
         })
         .collect()
+}
+
+fn match_chapters(doc: &StoryDoc, source_text: &str) -> Vec<Option<ClauseMatch>> {
+    match_points(
+        doc.chapters.iter().map(|c| (c.heading.as_str(), c.summary_section.as_str(), c.real_point.as_str())),
+        source_text,
+    )
+}
+
+/// The 📌 box under each chapter. Empty when there is no real point.
+pub(crate) fn render_real_point(summary_section: &str, real_point: &str) -> String {
+    if real_point.trim().is_empty() {
+        return String::new();
+    }
+    let section = if summary_section.trim().is_empty() {
+        String::new()
+    } else {
+        format!(r#"<span class="real-point-section">{}</span>"#, escape_html_inner(summary_section.trim()))
+    };
+    format!(
+        r#"<div class="real-point"><div class="real-point-label">📌 The real point{}</div><p>{}</p></div>"#,
+        section, inline_format(real_point.trim())
+    )
 }
 
 fn render_story_doc(doc: &StoryDoc, authors: &[&Author], clauses: &[Option<ClauseMatch>]) -> String {
@@ -430,17 +460,7 @@ fn render_story_doc(doc: &StoryDoc, authors: &[&Author], clauses: &[Option<Claus
             if ch.heading.trim().is_empty() { String::new() } else { format!(" {}", inline_format(ch.heading.trim())) }
         ));
         html.push_str(&format!(r#"<div class="chapter-text">{}</div>"#, render_paragraphs(&ch.story)));
-        if !ch.real_point.trim().is_empty() {
-            let section = if ch.summary_section.trim().is_empty() {
-                String::new()
-            } else {
-                format!(r#"<span class="real-point-section">{}</span>"#, escape_html_inner(ch.summary_section.trim()))
-            };
-            html.push_str(&format!(
-                r#"<div class="real-point"><div class="real-point-label">📌 The real point{}</div><p>{}</p></div>"#,
-                section, inline_format(ch.real_point.trim())
-            ));
-        }
+        html.push_str(&render_real_point(&ch.summary_section, &ch.real_point));
         if let Some(m) = clauses.get(i) {
             html.push_str(&render_clause(m.as_ref()));
         }
@@ -472,6 +492,9 @@ fn render_story_doc(doc: &StoryDoc, authors: &[&Author], clauses: &[Option<Claus
 /// with byte offsets into `source_text`, for the redline feature.
 #[wasm_bindgen]
 pub fn render_story_html(ai_text: &str, author_key: &str, source_text: &str) -> String {
+    if manga::is_manga(author_key) {
+        return manga::render_html(ai_text, source_text);
+    }
     let authors = selected_authors(author_key);
     let out = match parse_story(ai_text) {
         Ok(doc) => {

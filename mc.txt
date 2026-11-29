@@ -1,0 +1,2 @@
+﻿413: function makeCollapsible(root) {
+414: root.querySelectorAll(".section").forEach((section) => {

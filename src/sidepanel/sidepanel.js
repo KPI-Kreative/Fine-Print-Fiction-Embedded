@@ -575,7 +575,11 @@ function showView(name) {
 const GENRE_LABELS = {
   romance:   { heading: "💌 Retell as a Romance",    button: "💌 Retell" },
   adventure: { heading: "🧭 Retell as an Adventure", button: "🧭 Retell" },
+  manga:     { heading: "🎌 Retell as a Manga",      button: "🎌 Retell" },
 };
+
+// Genres with a single style don't need the author picker
+const SINGLE_STYLE_GENRES = new Set(["manga"]);
 
 // Show only the authors for the chosen genre and select the first one
 function applyGenre() {
@@ -586,6 +590,9 @@ function applyGenre() {
     group.disabled = !match;
   }
   storyAuthor.value = storyAuthor.querySelector(`optgroup[data-genre="${genre}"] option`).value;
+  const single = SINGLE_STYLE_GENRES.has(genre);
+  storyAuthor.hidden = single;
+  document.getElementById("story-author-label").hidden = single;
   // The heading text lives inside the collapse toggle once that is added
   (storyHeading.querySelector(".section-label") ?? storyHeading).textContent = GENRE_LABELS[genre].heading;
   btnStory.textContent     = GENRE_LABELS[genre].button;
