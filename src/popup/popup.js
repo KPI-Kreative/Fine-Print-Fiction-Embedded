@@ -89,19 +89,11 @@ btnSummarize.addEventListener("click", async () => {
 // ── Split-screen button ───────────────────────────────────────────────────
 btnSplit.addEventListener("click", async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const panelUrl = chrome.runtime.getURL("src/sidepanel/sidepanel.html");
 
-  if (strategy === "sidePanel") {
-    // Chromium: open native panel AND inject the overlay so both are visible
-    await openPanel(tab.id);
-    chrome.tabs.sendMessage(tab.id, {
-      type: "TOGGLE_SPLIT",
-      payload: { sidepanelUrl: panelUrl },
-    });
-  } else {
-    // Firefox / overlay: the overlay is the panel
-    await openPanel(tab.id);
-  }
+  // Chromium's native side panel already sits beside the page on the right,
+  // so it is the split view. Injecting the overlay as well showed the panel twice.
+  // Firefox uses its sidebar; other browsers get the overlay from openPanel().
+  await openPanel(tab.id);
 
   window.close();
 });
