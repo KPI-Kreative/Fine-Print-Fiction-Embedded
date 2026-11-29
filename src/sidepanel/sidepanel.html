@@ -60,27 +60,7 @@
     </div>
   </div>
 
-  <div id="view-result" class="view" hidden>
-    <!-- AI summary -->
-    <section class="section" id="section-ai">
-      <h2 class="section-title">AI Summary</h2>
-      <div id="summary-content" class="summary-content"></div>
-    </section>
-
-    <!-- Key sentences (Rust extractive fallback) -->
-    <section class="section" id="section-key" hidden>
-      <h2 class="section-title">Key Sentences <span class="badge">offline</span></h2>
-      <ul id="key-sentences-list" class="key-list"></ul>
-    </section>
-
-    <!-- Source links -->
-    <section class="section" id="section-links" hidden>
-      <h2 class="section-title">Page Links</h2>
-      <ul id="links-list" class="links-list"></ul>
-    </section>
-  </div>
-
-  <!-- ── Romance retelling (shown after an AI summary) ────── -->
+  <!-- ── Story retelling (shown above the AI summary) ──────── -->
   <div id="view-story" class="view story-view" hidden>
     <section class="section story-controls">
       <h2 class="section-title" id="story-heading">💌 Retell as a Romance</h2>
@@ -114,6 +94,26 @@
       </div>
     </section>
     <div id="story-output" aria-live="polite"></div>
+  </div>
+
+  <div id="view-result" class="view" hidden>
+    <!-- AI summary -->
+    <section class="section" id="section-ai">
+      <h2 class="section-title">AI Summary</h2>
+      <div id="summary-content" class="summary-content"></div>
+    </section>
+
+    <!-- Key sentences (Rust extractive fallback) -->
+    <section class="section" id="section-key" hidden>
+      <h2 class="section-title">Key Sentences <span class="badge">offline</span></h2>
+      <ul id="key-sentences-list" class="key-list"></ul>
+    </section>
+
+    <!-- Source links -->
+    <section class="section" id="section-links" hidden>
+      <h2 class="section-title">Page Links</h2>
+      <ul id="links-list" class="links-list"></ul>
+    </section>
   </div>
 
   <!-- ── Disclaimer ───────────────────────────────────────── -->

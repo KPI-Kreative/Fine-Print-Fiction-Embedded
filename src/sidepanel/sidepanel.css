@@ -237,7 +237,8 @@ body {
 .disclaimer strong { color: var(--text); }
 
 /* ── Romance retelling ────────────────────────────────────── */
-.story-view { padding-top: 0; }
+/* Sits directly above the summary, so drop the gap between them */
+.story-view { padding-bottom: 0; }
 
 .story-bar {
   display: flex;
