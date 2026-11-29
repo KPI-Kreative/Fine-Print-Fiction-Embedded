@@ -368,6 +368,7 @@ async function runAiAndRender(result, resultJson, pageUrl, pageTitle) {
     const content = viewResult.querySelector("#section-ai .summary-content");
     if (title && content) addSpeakButton(title, "Read summary aloud", () => content.innerText);
   }
+  makeCollapsible(viewResult);
   showView("result");
   if (aiSummaryMd) btnCopy.hidden = false;
 }
@@ -402,6 +403,53 @@ chrome.storage.local.get("text_scale").then(({ text_scale }) => {
   const saved = TEXT_SCALES.indexOf(text_scale);
   if (saved > 0) applyTextScale(saved);
 });
+
+// ── Collapsible cards ─────────────────────────────────────────────────────
+// Every `.section` card with a `.section-title` gets a toggle button in its
+// title. Clicking it hides the rest of the card. Cards start open.
+// Call again after rendering new HTML; already-enhanced cards are skipped.
+let collapseId = 0;
+
+function makeCollapsible(root) {
+  root.querySelectorAll(".section").forEach((section) => {
+    const title = section.querySelector(":scope > .section-title");
+    if (!title || section.dataset.collapsible) return;
+    section.dataset.collapsible = "1";
+
+    // Everything after the title goes into a body that can be hidden
+    const body = document.createElement("div");
+    body.className = "section-body";
+    body.id = `section-body-${++collapseId}`;
+    while (title.nextSibling) body.appendChild(title.nextSibling);
+    section.appendChild(body);
+
+    // Title text moves into the toggle; a 🔊 button stays outside it
+    // (buttons can't be nested)
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "section-toggle";
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.setAttribute("aria-controls", body.id);
+    const chevron = document.createElement("span");
+    chevron.className = "section-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "▾";
+    const label = document.createElement("span");
+    label.className = "section-label";
+    for (const node of [...title.childNodes]) {
+      if (!(node instanceof Element && node.classList.contains("speak-btn"))) label.appendChild(node);
+    }
+    toggle.append(chevron, label);
+    title.prepend(toggle);
+
+    toggle.addEventListener("click", () => {
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(open));
+      body.hidden = !open;
+      section.classList.toggle("collapsed", !open);
+    });
+  });
+}
 
 // ── Read aloud (browser text-to-speech) ───────────────────────────────────
 // Uses the Web Speech API: free, no permissions, and the text stays on the
@@ -510,6 +558,9 @@ function addStorySpeakButtons() {
 // Stop reading when the panel closes or navigates away
 window.addEventListener("pagehide", () => tts?.cancel());
 
+// The retelling controls card is static HTML, so enhance it now
+makeCollapsible(viewStory);
+
 // ── View state ────────────────────────────────────────────────────────────
 function showView(name) {
   viewIdle.hidden    = name !== "idle";
@@ -535,7 +586,8 @@ function applyGenre() {
     group.disabled = !match;
   }
   storyAuthor.value = storyAuthor.querySelector(`optgroup[data-genre="${genre}"] option`).value;
-  storyHeading.textContent = GENRE_LABELS[genre].heading;
+  // The heading text lives inside the collapse toggle once that is added
+  (storyHeading.querySelector(".section-label") ?? storyHeading).textContent = GENRE_LABELS[genre].heading;
   btnStory.textContent     = GENRE_LABELS[genre].button;
 }
 
@@ -597,6 +649,7 @@ async function runStory() {
     storyOutput.innerHTML = out.html;
     lastClauses = out.clauses ?? [];
     addStorySpeakButtons();
+    makeCollapsible(storyOutput);
   } catch (e) {
     if (runId === summaryRunId) setStoryStatus(`Something went wrong: ${e?.message ?? e}`, { error: true });
   } finally {
