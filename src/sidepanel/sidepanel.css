@@ -397,11 +397,15 @@ body {
 .section.collapsed .section-title { border-bottom: none; }
 .section.collapsed { margin-bottom: 10px; }
 
-/* The 🔊 button sits at the right end of a card title */
-.section-title .speak-btn { order: 2; margin-left: auto; float: none; }
+/* The 🔊 and 📋 buttons sit at the right end of a card title
+   (the toggle before them stretches to fill the row) */
+.section-title .speak-btn { order: 2; margin-left: 0; float: none; }
+.section-title .copy-btn  { order: 3; }
 
-/* Read-aloud toggle on the summary title and each chapter heading */
-.speak-btn {
+/* Read-aloud toggle on the summary title and each chapter heading,
+   and the copy button on the summary and key sentences titles */
+.speak-btn,
+.copy-btn {
   float: right;
   margin-left: 8px;
   padding: 1px 8px;
@@ -414,8 +418,11 @@ body {
   border-radius: 20px;
   cursor: pointer;
 }
-.speak-btn:hover { border-color: var(--brand); }
-.speak-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.speak-btn:hover,
+.copy-btn:hover { border-color: var(--brand); }
+.speak-btn:focus-visible,
+.copy-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.copy-btn { margin-left: 0; white-space: nowrap; }
 .speak-btn[aria-pressed="true"] {
   color: #fff;
   background: var(--brand);
