@@ -21,7 +21,6 @@ let initSync, build_summary_result_from_html, build_llm_prompt,
 
 // ── DOM refs ──────────────────────────────────────────────────────────────
 const btnSummarize = document.getElementById("btn-summarize");
-const btnCopy      = document.getElementById("btn-copy");
 const btnRetry     = document.getElementById("btn-retry");
 const btnSettings  = document.getElementById("btn-settings");
 const btnUpload    = document.getElementById("btn-upload");
@@ -111,9 +110,6 @@ async function safeRun() {
 
 btnSummarize.addEventListener("click", safeRun);
 btnRetry.addEventListener("click", safeRun);
-btnCopy.addEventListener("click", () => {
-  if (lastSummary) navigator.clipboard.writeText(lastSummary);
-});
 btnSettings.addEventListener("click", () => chrome.runtime.openOptionsPage());
 btnDemo.addEventListener("click", loadDemo);
 btnUpload.addEventListener("click", () => fileUpload.click());
@@ -266,7 +262,6 @@ async function loadDemo() {
   // Clear any previous result and tell the user what to do next
   summaryRunId++;
   lastSummary    = "";
-  btnCopy.hidden = true;
   metaChips.innerHTML = "";
   resetStory();
   idleMsg.innerHTML = "Demo loaded: a sample terms and conditions PDF. Click <strong>Summarize</strong> to see a summary.";
@@ -336,7 +331,6 @@ async function runAiAndRender(result, resultJson, pageUrl, pageTitle) {
   lastSummary   = "";
   lastPageTitle = pageTitle ?? "";
   lastSourceText = result.prompt_text ?? "";
-  btnCopy.hidden = true;
   resetStory();
   const { provider, apiKey, model } = await chrome.runtime.sendMessage({ type: "GET_API_CONFIG" });
 
@@ -366,11 +360,44 @@ async function runAiAndRender(result, resultJson, pageUrl, pageTitle) {
   if (aiSummaryMd) {
     const title   = viewResult.querySelector("#section-ai .section-title");
     const content = viewResult.querySelector("#section-ai .summary-content");
-    if (title && content) addSpeakButton(title, "Read summary aloud", () => content.innerText);
+    if (title && content) {
+      addSpeakButton(title, "Read summary aloud", () => content.innerText);
+      // Copies the Markdown, so headings and bold amounts survive pasting
+      addCopyButton(title, "Copy summary", () => aiSummaryMd);
+    }
+  }
+  const keyTitle = viewResult.querySelector("#section-key .section-title");
+  if (keyTitle) {
+    addCopyButton(keyTitle, "Copy key sentences", () =>
+      [...viewResult.querySelectorAll("#section-key .key-list li")]
+        .map((li) => `- ${li.textContent.trim()}`)
+        .join("\n"));
   }
   makeCollapsible(viewResult);
   showView("result");
-  if (aiSummaryMd) btnCopy.hidden = false;
+}
+
+// Append a 📋 button to a card title. `getText` is read at click time.
+function addCopyButton(parent, label, getText) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "copy-btn";
+  btn.textContent = "📋";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  let resetTimer = 0;
+  btn.addEventListener("click", async () => {
+    let ok = true;
+    try {
+      await navigator.clipboard.writeText(getText());
+    } catch {
+      ok = false;
+    }
+    btn.textContent = ok ? "✓ Copied" : "Copy failed";
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => { btn.textContent = "📋"; }, 1500);
+  });
+  parent.append(btn);
 }
 
 // ── Text size ─────────────────────────────────────────────────────────────
@@ -437,7 +464,8 @@ function makeCollapsible(root) {
     const label = document.createElement("span");
     label.className = "section-label";
     for (const node of [...title.childNodes]) {
-      if (!(node instanceof Element && node.classList.contains("speak-btn"))) label.appendChild(node);
+      const isButton = node instanceof Element && node.matches(".speak-btn, .copy-btn");
+      if (!isButton) label.appendChild(node);
     }
     toggle.append(chevron, label);
     title.prepend(toggle);
