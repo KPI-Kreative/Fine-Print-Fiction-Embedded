@@ -503,7 +503,6 @@ body {
   width: calc(84px * var(--text-scale));
   max-width: 40%;
   height: auto;
-  filter: grayscale(1);
 }
 
 .manga-text {
