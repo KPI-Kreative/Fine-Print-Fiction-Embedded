@@ -6,15 +6,37 @@
  * only JavaScript can do: read the live DOM and manage the overlay element.
  */
 
+// Wrapped in a function so the side panel can inject this file again (after the
+// extension is reloaded, already-open tabs lose their copy) without
+// "already declared" errors from the top-level constants.
+(() => {
+
+// PDFs shown inside the page (<iframe>, <embed>, <object>). Reads the live
+// `src`, so it also sees viewers whose PDF is chosen by the page's script.
+function findEmbeddedPdfs() {
+  const urls = [];
+  for (const el of document.querySelectorAll("iframe[src], embed[src], object[data]")) {
+    const raw = el.tagName === "OBJECT" ? el.data : el.src;
+    try {
+      const url = new URL(raw, location.href);
+      const isPdf = url.pathname.toLowerCase().endsWith(".pdf") ||
+                    (el.getAttribute("type") || "").toLowerCase() === "application/pdf";
+      if (isPdf && !urls.includes(url.href)) urls.push(url.href);
+    } catch { /* ignore unparseable src */ }
+  }
+  return urls;
+}
+
 // ── Message listener ──────────────────────────────────────────────────────
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === "EXTRACT_CONTENT") {
     // Hand the raw HTML to Rust for parsing — no JS logic here.
     sendResponse({
-      html:      document.documentElement.outerHTML,
-      pageUrl:   window.location.href,
-      pageTitle: document.title,
+      html:         document.documentElement.outerHTML,
+      pageUrl:      window.location.href,
+      pageTitle:    document.title,
+      embeddedPdfs: findEmbeddedPdfs(),
     });
   }
 
@@ -73,3 +95,5 @@ function toggleSplitScreen(sidepanelUrl) {
   overlay.appendChild(iframe);
   document.documentElement.appendChild(overlay);
 }
+
+})();

@@ -53,6 +53,10 @@ const STORY_MAX_TOKENS = 6144;
 // include a typical full contract (~40,000 characters is about 10,000 tokens).
 const MAX_PROMPT_CHARS = 40000;
 
+// Below this many words, a page with an embedded PDF is treated as a wrapper
+// around the PDF, and the PDF is summarized instead of the page.
+const MIN_PAGE_WORDS = 150;
+
 // ── State ─────────────────────────────────────────────────────────────────
 let wasmReady      = false;
 let lastSummary    = "";
@@ -188,7 +192,7 @@ async function runSummarize() {
     // ── Normal web page path: content script extracts HTML ─────────────
     let pageData;
     try {
-      pageData = await sendTabMessage(tab.id, { type: "EXTRACT_CONTENT" });
+      pageData = await getPageContent(tab.id);
     } catch {
       // Content scripts don't run in the browser's PDF viewer, so a PDF whose
       // URL doesn't end in ".pdf" lands here. Try reading it as a PDF before
@@ -215,6 +219,14 @@ async function runSummarize() {
     setLoadingMsg("Processing with Rust/WASM engine…");
     const resultJson = build_summary_result_from_html(pageData.html, pageData.pageUrl, MAX_PROMPT_CHARS);
     const result     = JSON.parse(resultJson);
+
+    // A page that only wraps a PDF viewer has little text of its own. In that
+    // case summarize the embedded PDF, which holds the actual document.
+    const embeddedPdf = pageData.embeddedPdfs?.[0];
+    if (embeddedPdf && result.word_count < MIN_PAGE_WORDS) {
+      await summarizePdf(embeddedPdf, pageData.pageTitle, { reportErrors: true });
+      return; // on failure summarizePdf has already shown the error
+    }
 
     metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageData.pageUrl);
 
@@ -766,6 +778,18 @@ async function extractPdfLocally(source) {
 }
 
 // ── Browser API helpers ───────────────────────────────────────────────────
+
+// Ask the tab's content script for the page. Tabs that were open before the
+// extension was installed or reloaded have no working content script, so
+// inject a fresh copy and ask again.
+async function getPageContent(tabId) {
+  try {
+    return await sendTabMessage(tabId, { type: "EXTRACT_CONTENT" });
+  } catch {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["src/content.js"] });
+    return await sendTabMessage(tabId, { type: "EXTRACT_CONTENT" });
+  }
+}
 function sendTabMessage(tabId, msg) {
   return new Promise((resolve, reject) => {
     chrome.tabs.sendMessage(tabId, msg, (response) => {
