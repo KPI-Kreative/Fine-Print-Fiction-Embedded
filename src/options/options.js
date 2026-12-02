@@ -1,6 +1,6 @@
 /**
  * options.js – Settings page.
- * Supports Google Gemini (free), Groq (free), and OpenAI (paid).
+ * Supports Google Gemini (free), Groq (free), Mistral (free tier), and OpenAI (paid).
  */
 
 import { initSync, validate_api_key } from "../wasm/fine_print_engine.js";
@@ -78,7 +78,8 @@ btnSave.addEventListener("click", () => {
   const key      = apiKeyInput.value.trim();
   const provider = providerSelect.value;
 
-  // Gemini keys start with "AIza", Groq with "gsk_", OpenAI with "sk-"
+  // Gemini keys start with "AIza", Groq with "gsk_", OpenAI with "sk-".
+  // Mistral keys have no fixed prefix, so they only get the length check.
   // Use the Rust validator for OpenAI; do a simple length check for others
   if (!key) {
     showStatus(saveStatus, "Please enter an API key.", true);

@@ -6,16 +6,48 @@
  * only JavaScript can do: read the live DOM and manage the overlay element.
  */
 
+// Wrapped in a function so the side panel can inject this file again (after the
+// extension is reloaded, already-open tabs lose their copy) without
+// "already declared" errors from the top-level constants.
+(() => {
+
+// PDFs shown inside the page (<iframe>, <embed>, <object>). Reads the live
+// `src`, so it also sees viewers whose PDF is chosen by the page's script.
+function findEmbeddedPdfs() {
+  const urls = [];
+  for (const el of document.querySelectorAll("iframe[src], embed[src], object[data]")) {
+    const raw = el.tagName === "OBJECT" ? el.data : el.src;
+    try {
+      const url = new URL(raw, location.href);
+      const isPdf = url.pathname.toLowerCase().endsWith(".pdf") ||
+                    (el.getAttribute("type") || "").toLowerCase() === "application/pdf";
+      if (isPdf && !urls.includes(url.href)) urls.push(url.href);
+    } catch { /* ignore unparseable src */ }
+  }
+  return urls;
+}
+
 // ── Message listener ──────────────────────────────────────────────────────
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === "EXTRACT_CONTENT") {
     // Hand the raw HTML to Rust for parsing — no JS logic here.
     sendResponse({
-      html:      document.documentElement.outerHTML,
-      pageUrl:   window.location.href,
-      pageTitle: document.title,
+      html:         document.documentElement.outerHTML,
+      pageUrl:      window.location.href,
+      pageTitle:    document.title,
+      embeddedPdfs: findEmbeddedPdfs(),
     });
+  }
+
+  if (message.type === "SHOW_STORY") {
+    showStoryOverlay();
+    sendResponse({ ok: true });
+  }
+
+  if (message.type === "HIDE_STORY") {
+    closeStoryOverlay();
+    sendResponse({ ok: true });
   }
 
   if (message.type === "TOGGLE_SPLIT") {
@@ -40,7 +72,43 @@ function closeSplitScreen() {
 window.addEventListener("message", (event) => {
   if (event.origin !== EXTENSION_ORIGIN) return;
   if (event.data?.type === "FPF_CLOSE_OVERLAY") closeSplitScreen();
+  if (event.data?.type === "FPF_CLOSE_STORY")   closeStoryOverlay();
 });
+
+// ── Full-page story overlay ───────────────────────────────────────────────
+// An iframe covering the whole page, showing src/story/story.html. That page
+// draws the dimmed backdrop and the story card itself.
+const STORY_OVERLAY_ID = "fpf-story-overlay";
+let savedOverflow = null;
+
+function showStoryOverlay() {
+  closeStoryOverlay(); // replace any previous story
+
+  const iframe = document.createElement("iframe");
+  iframe.id = STORY_OVERLAY_ID;
+  iframe.src = chrome.runtime.getURL("src/story/story.html");
+  iframe.title = "Fine Print Fiction retelling";
+  iframe.style.cssText = [
+    "position:fixed", "inset:0", "width:100vw", "height:100vh",
+    "border:none", "margin:0", "padding:0",
+    "z-index:2147483647", "background:transparent", "color-scheme:normal",
+  ].join(";");
+  // Move keyboard focus into the overlay so Esc and Tab work right away
+  iframe.addEventListener("load", () => iframe.focus());
+
+  // Stop the page behind from scrolling while the story is open
+  savedOverflow = document.documentElement.style.overflow;
+  document.documentElement.style.overflow = "hidden";
+  document.documentElement.appendChild(iframe);
+}
+
+function closeStoryOverlay() {
+  const existing = document.getElementById(STORY_OVERLAY_ID);
+  if (!existing) return;
+  existing.remove();
+  document.documentElement.style.overflow = savedOverflow ?? "";
+  savedOverflow = null;
+}
 
 function toggleSplitScreen(sidepanelUrl) {
   const existing = document.getElementById(OVERLAY_ID);
@@ -73,3 +141,5 @@ function toggleSplitScreen(sidepanelUrl) {
   overlay.appendChild(iframe);
   document.documentElement.appendChild(overlay);
 }
+
+})();

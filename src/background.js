@@ -8,6 +8,7 @@
  * AI providers:
  *   - Google Gemini  (free tier)
  *   - Groq           (free tier)
+ *   - Mistral        (free "Experiment" tier on La Plateforme)
  *   - OpenAI         (paid / free trial)
  */
 
@@ -125,6 +126,7 @@ async function handleSummarize({ system, user, provider, apiKey, model, maxToken
     let summary;
     if (provider === "gemini")       summary = await callGemini(system, user, apiKey, model, tokens);
     else if (provider === "groq")    summary = await callGroq(system, user, apiKey, model, tokens);
+    else if (provider === "mistral") summary = await callMistral(system, user, apiKey, model, tokens);
     else                             summary = await callOpenAI(system, user, apiKey, model, tokens);
     sendResponse({ summary });
   } catch (err) {
@@ -175,7 +177,8 @@ async function callGroq(system, user, apiKey, model, maxTokens = DEFAULT_MAX_TOK
   // Fall back to the default if nothing is saved, the saved model is retired,
   // or the saved model belongs to another provider (Gemini / OpenAI names).
   const m = model && !RETIRED_GROQ_MODELS.includes(model) &&
-            !model.startsWith("gemini-") && !model.startsWith("gpt-")
+            !model.startsWith("gemini-") && !model.startsWith("gpt-") &&
+            !isMistralModel(model)
     ? model
     : DEFAULT_GROQ_MODEL;
 
@@ -210,9 +213,48 @@ async function callGroq(system, user, apiKey, model, maxTokens = DEFAULT_MAX_TOK
   return text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
 
+// ── Mistral ───────────────────────────────────────────────────────────────
+// OpenAI-compatible chat completions API. The "-latest" aliases track
+// Mistral's current model in each tier, so they don't need updating.
+const DEFAULT_MISTRAL_MODEL = "mistral-small-latest";
+
+function isMistralModel(model) {
+  return /^(mistral|ministral|magistral|open-mistral|codestral)/.test(model || "");
+}
+
+async function callMistral(system, user, apiKey, model, maxTokens = DEFAULT_MAX_TOKENS) {
+  // Fall back to the default if nothing is saved or the saved model belongs
+  // to another provider (Gemini / Groq / OpenAI names).
+  const m = isMistralModel(model) ? model : DEFAULT_MISTRAL_MODEL;
+
+  const res = await fetch("https://api.mistral.ai/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model: m,
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      max_tokens: maxTokens,
+      temperature: 0.2,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const detail = err?.message || err?.error?.message || res.statusText;
+    throw new Error(`Mistral error ${res.status}: ${detail}`);
+  }
+  const data = await res.json();
+  const content = data.choices?.[0]?.message?.content ?? "";
+  // Newer models can return content as an array of typed chunks
+  if (Array.isArray(content)) {
+    return content.map((c) => (typeof c === "string" ? c : c?.text ?? "")).join("").trim();
+  }
+  return content;
+}
+
 // ── OpenAI ────────────────────────────────────────────────────────────────
 async function callOpenAI(system, user, apiKey, model, maxTokens = DEFAULT_MAX_TOKENS) {
-  const m   = model || "gpt-4o-mini";
+  // Ignore a saved model that belongs to another provider
+  const m   = model && /^(gpt-|o\d|chatgpt-)/.test(model) ? model : "gpt-4o-mini";
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },

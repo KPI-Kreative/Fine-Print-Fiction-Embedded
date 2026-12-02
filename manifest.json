@@ -35,7 +35,7 @@
       "48":  "src/icons/icon48.svg",
       "128": "src/icons/icon128.svg"
     },
-    "default_title": "Fine Print Fiction – Summarize this page"
+    "default_title": "Fine Print Fiction â€“ Summarize this page"
   },
 
   "side_panel": {
@@ -69,6 +69,7 @@
         "src/wasm/fine_print_engine_bg.wasm",
         "src/wasm/fine_print_engine.js",
         "src/sidepanel/sidepanel.html",
+        "src/story/story.html",
         "src/lib/pdf.min.mjs",
         "src/lib/pdf.worker.min.mjs",
         "src/offscreen/offscreen.html",

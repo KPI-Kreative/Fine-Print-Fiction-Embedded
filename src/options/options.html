@@ -22,6 +22,7 @@
         <select id="provider-select">
           <option value="gemini">Google Gemini — free tier (recommended)</option>
           <option value="groq">Groq — free tier, open-source models</option>
+          <option value="mistral">Mistral — free Experiment tier</option>
           <option value="openai">OpenAI — paid / free trial credit</option>
         </select>
       </div>
@@ -63,6 +64,27 @@
         <li>Paste it into the API Key field below and click <strong>Save</strong>.</li>
       </ol>
       <p class="hint success-hint">✅ Free tier: 30 requests/minute. Runs fast open-source models (Llama 3). No credit card needed.</p>
+    </section>
+
+    <section class="card instructions-card provider-instructions" id="instructions-mistral" hidden>
+      <h2>🔑 How to get a Mistral API key</h2>
+      <ol class="steps">
+        <li>
+          Click this link to open the Mistral console:<br/>
+          <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">
+            console.mistral.ai/api-keys →
+          </a>
+        </li>
+        <li>Create an account or sign in.</li>
+        <li>
+          If asked to choose a plan, pick the free <strong>"Experiment"</strong> plan.
+          It requires verifying a phone number.
+        </li>
+        <li>Open <strong>API Keys</strong> and click <strong>"Create new key"</strong>.</li>
+        <li>Copy the key right away. Mistral keys have no fixed prefix and are only shown once.</li>
+        <li>Paste it into the API Key field below and click <strong>Save</strong>.</li>
+      </ol>
+      <p class="hint success-hint">✅ The Experiment tier is free but rate-limited. Paid usage is available if you hit the limits.</p>
     </section>
 
     <section class="card instructions-card provider-instructions" id="instructions-openai" hidden>
@@ -125,6 +147,13 @@
           <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (recommended, fastest)</option>
           <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (more capable)</option>
           <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b (preview)</option>
+        </select>
+      </div>
+
+      <div class="field" id="model-field-mistral" hidden>
+        <label for="model-mistral">Mistral model</label>
+        <select id="model-mistral">
+          <option value="mistral-small-latest">Mistral (mistral-small-latest)</option>
         </select>
       </div>
 

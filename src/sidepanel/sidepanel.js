@@ -13,6 +13,12 @@
  * JavaScript here only: browser API calls, DOM writes, event wiring.
  */
 
+// Collapsible cards and read-aloud buttons, shared with the story overlay page
+import {
+  makeCollapsible, stopSpeaking, stopSpeakingIn,
+  addSpeakButton, addStorySpeakButtons,
+} from "./ui.js";
+
 // Loaded dynamically (not a static import) so a missing src/wasm build shows an
 // error in the panel instead of silently disabling every button.
 let initSync, build_summary_result_from_html, build_llm_prompt,
@@ -44,6 +50,10 @@ const btnStory       = document.getElementById("btn-story");
 const storyStatus    = document.getElementById("story-status");
 const storyStatusMsg = document.getElementById("story-status-msg");
 const storyOutput    = document.getElementById("story-output");
+const storyModal     = document.getElementById("story-modal");
+const storyModalTitle = document.getElementById("story-modal-title");
+const btnStoryClose  = document.getElementById("btn-story-close");
+const btnStoryOpen   = document.getElementById("btn-story-open");
 
 // Output-token budget for the story: 4–8 chapters of 80–150 words plus JSON.
 const STORY_MAX_TOKENS = 6144;
@@ -53,11 +63,16 @@ const STORY_MAX_TOKENS = 6144;
 // include a typical full contract (~40,000 characters is about 10,000 tokens).
 const MAX_PROMPT_CHARS = 40000;
 
+// Below this many words, a page with an embedded PDF is treated as a wrapper
+// around the PDF, and the PDF is summarized instead of the page.
+const MIN_PAGE_WORDS = 150;
+
 // ── State ─────────────────────────────────────────────────────────────────
 let wasmReady      = false;
 let lastSummary    = "";
 let lastPageTitle  = "";
 let lastSourceText = "";    // document text the summary was made from (kept in memory only)
+let lastStoryHtml  = "";    // story HTML from Rust, before buttons/collapse toggles are added
 let lastClauses    = [];    // per chapter: matched clause {start, end, section, text, ...} or null
 let summaryRunId   = 0;     // bumps on every Summarize; stale story replies are dropped
 let storyBusy      = false;
@@ -179,55 +194,30 @@ async function runSummarize() {
     return;
   }
 
-  const isPdf = tab.url?.toLowerCase().endsWith(".pdf") ||
-                tab.url?.toLowerCase().includes(".pdf?");
+  const pageUrl   = tab.url ?? "";
+  const pageTitle = tab.title ?? pageUrl;
 
-  let rawText  = "";
-  let pageUrl  = tab.url  ?? "";
-  let pageTitle = tab.title ?? pageUrl;
-
-  if (isPdf) {
-    // ── PDF path: background fetches & parses with PDF.js ──────────────
-    setLoadingMsg("Reading PDF…");
-    let pdfResult = await chrome.runtime.sendMessage({
-      type: "EXTRACT_PDF",
-      payload: { url: tab.url },
-    });
-
-    // Browsers without the offscreen API (Firefox, Safari): run PDF.js here
-    if (pdfResult?.error === "NO_OFFSCREEN") {
-      pdfResult = await extractPdfLocally(tab.url);
-    }
-
-    if (pdfResult.error) {
-      showError(`Could not read PDF: ${pdfResult.error}`);
-      return;
-    }
-
-    rawText   = pdfResult.text;
-    pageTitle = pageTitle || `PDF (${pdfResult.pageCount} pages)`;
-
-    setLoadingMsg("Processing PDF with Rust/WASM engine…");
-
-    // For PDFs we have plain text already — wrap it in minimal HTML so the
-    // Rust HTML parser can handle it normally
-    const wrappedHtml = `<html><body><article>${rawText.replace(/\n/g, "<br>")}</article></body></html>`;
-    const resultJson  = build_summary_result_from_html(wrappedHtml, pageUrl, MAX_PROMPT_CHARS);
-    const result      = JSON.parse(resultJson);
-
-    metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageUrl);
-
-    await runAiAndRender(result, resultJson, pageUrl, pageTitle);
-
+  if (looksLikePdfUrl(pageUrl)) {
+    await summarizePdf(pageUrl, pageTitle, { reportErrors: true });
   } else {
     // ── Normal web page path: content script extracts HTML ─────────────
     let pageData;
     try {
-      pageData = await sendTabMessage(tab.id, { type: "EXTRACT_CONTENT" });
+      pageData = await getPageContent(tab.id);
     } catch {
+      // Content scripts don't run in the browser's PDF viewer, so a PDF whose
+      // URL doesn't end in ".pdf" lands here. Try reading it as a PDF before
+      // giving up.
+      if (/^(https?|file):/i.test(pageUrl)) {
+        setLoadingMsg("Checking whether this is a PDF…");
+        if (await summarizePdf(pageUrl, pageTitle, { reportErrors: false })) return;
+      }
       showError(
-        "Could not read this page. Browser internal pages (brave://, about:) " +
-        "cannot be accessed. Try a regular website or PDF URL."
+        pageUrl.startsWith("file:")
+          ? "Could not read this local file. In brave://extensions, open this extension's " +
+            "Details and turn on \"Allow access to file URLs\", or use 📄 Upload instead."
+          : "Could not read this page. Browser internal pages (brave://, about:) " +
+            "cannot be accessed. Try a regular website or PDF URL."
       );
       return;
     }
@@ -240,6 +230,14 @@ async function runSummarize() {
     setLoadingMsg("Processing with Rust/WASM engine…");
     const resultJson = build_summary_result_from_html(pageData.html, pageData.pageUrl, MAX_PROMPT_CHARS);
     const result     = JSON.parse(resultJson);
+
+    // A page that only wraps a PDF viewer has little text of its own. In that
+    // case summarize the embedded PDF, which holds the actual document.
+    const embeddedPdf = pageData.embeddedPdfs?.[0];
+    if (embeddedPdf && result.word_count < MIN_PAGE_WORDS) {
+      await summarizePdf(embeddedPdf, pageData.pageTitle, { reportErrors: true });
+      return; // on failure summarizePdf has already shown the error
+    }
 
     metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageData.pageUrl);
 
@@ -431,161 +429,6 @@ chrome.storage.local.get("text_scale").then(({ text_scale }) => {
   if (saved > 0) applyTextScale(saved);
 });
 
-// ── Collapsible cards ─────────────────────────────────────────────────────
-// Every `.section` card with a `.section-title` gets a toggle button in its
-// title. Clicking it hides the rest of the card. Cards start open.
-// Call again after rendering new HTML; already-enhanced cards are skipped.
-let collapseId = 0;
-
-function makeCollapsible(root) {
-  root.querySelectorAll(".section").forEach((section) => {
-    const title = section.querySelector(":scope > .section-title");
-    if (!title || section.dataset.collapsible) return;
-    section.dataset.collapsible = "1";
-
-    // Everything after the title goes into a body that can be hidden
-    const body = document.createElement("div");
-    body.className = "section-body";
-    body.id = `section-body-${++collapseId}`;
-    while (title.nextSibling) body.appendChild(title.nextSibling);
-    section.appendChild(body);
-
-    // Title text moves into the toggle; a 🔊 button stays outside it
-    // (buttons can't be nested)
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "section-toggle";
-    toggle.setAttribute("aria-expanded", "true");
-    toggle.setAttribute("aria-controls", body.id);
-    const chevron = document.createElement("span");
-    chevron.className = "section-chevron";
-    chevron.setAttribute("aria-hidden", "true");
-    chevron.textContent = "▾";
-    const label = document.createElement("span");
-    label.className = "section-label";
-    for (const node of [...title.childNodes]) {
-      const isButton = node instanceof Element && node.matches(".speak-btn, .copy-btn");
-      if (!isButton) label.appendChild(node);
-    }
-    toggle.append(chevron, label);
-    title.prepend(toggle);
-
-    toggle.addEventListener("click", () => {
-      const open = toggle.getAttribute("aria-expanded") !== "true";
-      toggle.setAttribute("aria-expanded", String(open));
-      body.hidden = !open;
-      section.classList.toggle("collapsed", !open);
-    });
-  });
-}
-
-// ── Read aloud (browser text-to-speech) ───────────────────────────────────
-// Uses the Web Speech API: free, no permissions, and the text stays on the
-// user's device. Buttons are hidden if the browser has no speech support.
-const tts = "speechSynthesis" in window ? window.speechSynthesis : null;
-let speakingBtn = null;
-let speakToken  = 0;   // bumps on every start/stop so stale speech events are ignored
-
-function setSpeakState(btn, speaking) {
-  btn.textContent = speaking ? "⏹" : "🔊";
-  btn.setAttribute("aria-pressed", String(speaking));
-  btn.setAttribute("aria-label", speaking ? "Stop reading" : btn.dataset.label);
-  btn.title = speaking ? "Stop reading" : btn.dataset.label;
-}
-
-function stopSpeaking() {
-  speakToken++;
-  tts?.cancel();
-  if (speakingBtn) setSpeakState(speakingBtn, false);
-  speakingBtn = null;
-}
-
-// Stop only if the button being read sits inside `container`
-function stopSpeakingIn(container) {
-  if (speakingBtn && container.contains(speakingBtn)) stopSpeaking();
-}
-
-// Emoji would be read out by name ("pushpin"), so drop them
-function cleanForSpeech(text) {
-  return text.replace(/\p{Extended_Pictographic}|\uFE0F/gu, "").trim();
-}
-
-// Chrome stops long utterances after about 15 seconds, so speak the text
-// in sentence-sized pieces.
-function chunkText(text, max = 220) {
-  const parts  = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g) ?? [text];
-  const chunks = [];
-  let cur = "";
-  for (const part of parts) {
-    if (cur && (cur + part).length > max) { chunks.push(cur.trim()); cur = ""; }
-    cur += part;
-  }
-  if (cur.trim()) chunks.push(cur.trim());
-  return chunks.filter(Boolean);
-}
-
-function speak(btn, text) {
-  stopSpeaking();
-  const chunks = chunkText(cleanForSpeech(text));
-  if (!chunks.length) return;
-
-  const token = ++speakToken;
-  const done  = () => {
-    if (token !== speakToken) return;
-    setSpeakState(btn, false);
-    speakingBtn = null;
-  };
-
-  speakingBtn = btn;
-  setSpeakState(btn, true);
-  chunks.forEach((chunk, i) => {
-    const u = new SpeechSynthesisUtterance(chunk);
-    u.lang = document.documentElement.lang || "en";
-    u.onerror = done;
-    if (i === chunks.length - 1) u.onend = done;
-    tts.speak(u);
-  });
-}
-
-// Prepend a 🔊 toggle button to `parent`. `getText` is read at click time.
-function addSpeakButton(parent, label, getText) {
-  if (!tts) return;
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "speak-btn";
-  btn.dataset.label = label;
-  setSpeakState(btn, false);
-  btn.addEventListener("click", () => {
-    if (speakingBtn === btn) stopSpeaking();
-    else speak(btn, getText());
-  });
-  parent.prepend(btn);
-}
-
-// One button per chapter: heading, story, then the real point
-function addStorySpeakButtons() {
-  storyOutput.querySelectorAll(".story-chapter").forEach((chapter, i) => {
-    const heading = chapter.querySelector(".chapter-heading");
-    if (!heading) return;
-    addSpeakButton(heading, `Read chapter ${i + 1} aloud`, () => {
-      // Heading text without the "Chapter N" label or the button itself
-      const copy = heading.cloneNode(true);
-      copy.querySelectorAll(".chapter-num, .speak-btn").forEach((el) => el.remove());
-      const title = copy.textContent.trim();
-      const story = chapter.querySelector(".chapter-text")?.innerText ?? "";
-      const point = chapter.querySelector(".real-point p")?.innerText ?? "";
-      return [
-        `Chapter ${i + 1}. ${title}`,
-        story,
-        point ? `The real point. ${point}` : "",
-      ].join("\n");
-    });
-  });
-}
-
-// Stop reading when the panel closes or navigates away
-window.addEventListener("pagehide", () => tts?.cancel());
-
 // The retelling controls card is static HTML, so enhance it now
 makeCollapsible(viewStory);
 
@@ -626,9 +469,67 @@ function applyGenre() {
   btnStory.textContent     = GENRE_LABELS[genre].button;
 }
 
+// ── Story modal ───────────────────────────────────────────────────────────
+function openStoryModal() {
+  if (!storyOutput.hasChildNodes()) return;
+  if (!storyModal.open) storyModal.showModal();
+  storyOutput.scrollTop = 0;
+}
+
+function closeStoryModal() {
+  if (storyModal.open) storyModal.close();
+}
+
+// ── Full-page story overlay ───────────────────────────────────────────────
+// Shows the story over the whole website (src/story/story.html, placed by
+// content.js). Returns false where extensions can't add to the page, such as
+// the browser's PDF viewer or brave:// pages; callers then use the modal.
+const STORY_KEY   = "fpf_story";
+const storyStore  = chrome.storage.session ?? chrome.storage.local;
+
+async function showStoryOverPage() {
+  if (!storyOutput.hasChildNodes()) return false;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab?.id || !/^(https?|file):/i.test(tab.url ?? "") || looksLikePdfUrl(tab.url)) {
+      return false;
+    }
+    await storyStore.set({ [STORY_KEY]: { html: lastStoryHtml, title: storyModalTitle.textContent } });
+    const reply = await sendToPage(tab.id, { type: "SHOW_STORY" });
+    return reply?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+async function hideStoryOverPage() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id) await sendTabMessage(tab.id, { type: "HIDE_STORY" });
+  } catch { /* no content script on this tab: nothing to hide */ }
+  storyStore.remove(STORY_KEY);
+}
+
+async function showStory() {
+  if (!(await showStoryOverPage())) openStoryModal();
+}
+
+btnStoryOpen.addEventListener("click", showStory);
+btnStoryClose.addEventListener("click", closeStoryModal);
+// Esc and the ✕ button both end up here: stop any read-aloud from the story
+storyModal.addEventListener("close", () => stopSpeakingIn(storyOutput));
+// Clicking the dimmed backdrop (outside the dialog box) closes it too
+storyModal.addEventListener("click", (e) => {
+  if (e.target === storyModal) closeStoryModal();
+});
+
 function resetStory() {
+  closeStoryModal();
+  if (lastStoryHtml) hideStoryOverPage();
+  lastStoryHtml = "";
   stopSpeakingIn(storyOutput);
   storyOutput.innerHTML = "";
+  btnStoryOpen.hidden = true;
   lastClauses = [];
   storyStatus.hidden    = true;
   storyStatus.classList.remove("error");
@@ -650,6 +551,7 @@ async function runStory() {
   btnStory.disabled = true;
   stopSpeakingIn(storyOutput);
   storyOutput.innerHTML = "";
+  btnStoryOpen.hidden = true;
   setStoryStatus(`Writing your ${storyGenre.value}… this can take up to a minute.`, { busy: true });
 
   try {
@@ -681,10 +583,15 @@ async function runStory() {
       return;
     }
     storyStatus.hidden = true;
+    lastStoryHtml = out.html; // unenhanced copy for the full-page overlay
     storyOutput.innerHTML = out.html;
     lastClauses = out.clauses ?? [];
-    addStorySpeakButtons();
+    addStorySpeakButtons(storyOutput);
     makeCollapsible(storyOutput);
+    // Title the modal after the genre option, e.g. "💌 Romance retelling"
+    storyModalTitle.textContent = `${storyGenre.options[storyGenre.selectedIndex].text} retelling`;
+    btnStoryOpen.hidden = false;
+    await showStory();
   } catch (e) {
     if (runId === summaryRunId) setStoryStatus(`Something went wrong: ${e?.message ?? e}`, { error: true });
   } finally {
@@ -706,6 +613,62 @@ function setLoadingMsg(msg) {
 function showError(msg) {
   errorMsg.textContent = msg;
   showView("error");
+}
+
+// ── PDF tab handling ──────────────────────────────────────────────────────
+// True when the URL's path ends in ".pdf", ignoring any ?query or #fragment
+// (e.g. "contract.pdf#page=3" or "contract.pdf?download=1").
+function looksLikePdfUrl(url) {
+  try {
+    return new URL(url).pathname.toLowerCase().endsWith(".pdf");
+  } catch {
+    return false;
+  }
+}
+
+// Extract the PDF at `url`, then summarize it. Returns true on success.
+// With reportErrors false, failures return false silently so the caller can
+// show its own message (used when we're only guessing the tab is a PDF).
+async function summarizePdf(url, title, { reportErrors }) {
+  setLoadingMsg("Reading PDF…");
+  let pdfResult = await chrome.runtime.sendMessage({
+    type: "EXTRACT_PDF",
+    payload: { url },
+  });
+
+  // Browsers without the offscreen API (Firefox, Safari): run PDF.js here
+  if (pdfResult?.error === "NO_OFFSCREEN") {
+    pdfResult = await extractPdfLocally(url);
+  }
+
+  if (!pdfResult || pdfResult.error || !pdfResult.text?.trim()) {
+    if (reportErrors) {
+      if (url.startsWith("file:") && pdfResult?.error) {
+        showError(
+          "Could not read this local PDF. In brave://extensions, open this extension's " +
+          "Details and turn on \"Allow access to file URLs\", or use 📄 Upload instead."
+        );
+      } else {
+        const reason = pdfResult?.error ||
+          "no text found. It may be a scanned image; a PDF needs selectable text.";
+        showError(`Could not read PDF: ${reason}`);
+      }
+    }
+    return false;
+  }
+
+  setLoadingMsg("Processing PDF with Rust/WASM engine…");
+
+  // The PDF is plain text already. Wrap it in minimal HTML so the Rust HTML
+  // parser can handle it, escaping it so text like "<b>" isn't read as markup.
+  const wrappedHtml = `<html><body><article>${escapeHtml(pdfResult.text).replace(/\n/g, "<br>")}</article></body></html>`;
+  const resultJson  = build_summary_result_from_html(wrappedHtml, url, MAX_PROMPT_CHARS);
+  const result      = JSON.parse(resultJson);
+
+  metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, url);
+
+  await runAiAndRender(result, resultJson, url, title || `PDF (${pdfResult.pageCount} pages)`);
+  return true;
 }
 
 // ── PDF extraction without an offscreen document ──────────────────────────
@@ -735,6 +698,22 @@ async function extractPdfLocally(source) {
 }
 
 // ── Browser API helpers ───────────────────────────────────────────────────
+
+// Ask the tab's content script for the page. Tabs that were open before the
+// extension was installed or reloaded have no working content script, so
+// inject a fresh copy and ask again.
+async function sendToPage(tabId, msg) {
+  try {
+    return await sendTabMessage(tabId, msg);
+  } catch {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["src/content.js"] });
+    return await sendTabMessage(tabId, msg);
+  }
+}
+
+function getPageContent(tabId) {
+  return sendToPage(tabId, { type: "EXTRACT_CONTENT" });
+}
 function sendTabMessage(tabId, msg) {
   return new Promise((resolve, reject) => {
     chrome.tabs.sendMessage(tabId, msg, (response) => {
