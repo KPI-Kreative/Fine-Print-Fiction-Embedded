@@ -179,55 +179,30 @@ async function runSummarize() {
     return;
   }
 
-  const isPdf = tab.url?.toLowerCase().endsWith(".pdf") ||
-                tab.url?.toLowerCase().includes(".pdf?");
+  const pageUrl   = tab.url ?? "";
+  const pageTitle = tab.title ?? pageUrl;
 
-  let rawText  = "";
-  let pageUrl  = tab.url  ?? "";
-  let pageTitle = tab.title ?? pageUrl;
-
-  if (isPdf) {
-    // ── PDF path: background fetches & parses with PDF.js ──────────────
-    setLoadingMsg("Reading PDF…");
-    let pdfResult = await chrome.runtime.sendMessage({
-      type: "EXTRACT_PDF",
-      payload: { url: tab.url },
-    });
-
-    // Browsers without the offscreen API (Firefox, Safari): run PDF.js here
-    if (pdfResult?.error === "NO_OFFSCREEN") {
-      pdfResult = await extractPdfLocally(tab.url);
-    }
-
-    if (pdfResult.error) {
-      showError(`Could not read PDF: ${pdfResult.error}`);
-      return;
-    }
-
-    rawText   = pdfResult.text;
-    pageTitle = pageTitle || `PDF (${pdfResult.pageCount} pages)`;
-
-    setLoadingMsg("Processing PDF with Rust/WASM engine…");
-
-    // For PDFs we have plain text already — wrap it in minimal HTML so the
-    // Rust HTML parser can handle it normally
-    const wrappedHtml = `<html><body><article>${rawText.replace(/\n/g, "<br>")}</article></body></html>`;
-    const resultJson  = build_summary_result_from_html(wrappedHtml, pageUrl, MAX_PROMPT_CHARS);
-    const result      = JSON.parse(resultJson);
-
-    metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, pageUrl);
-
-    await runAiAndRender(result, resultJson, pageUrl, pageTitle);
-
+  if (looksLikePdfUrl(pageUrl)) {
+    await summarizePdf(pageUrl, pageTitle, { reportErrors: true });
   } else {
     // ── Normal web page path: content script extracts HTML ─────────────
     let pageData;
     try {
       pageData = await sendTabMessage(tab.id, { type: "EXTRACT_CONTENT" });
     } catch {
+      // Content scripts don't run in the browser's PDF viewer, so a PDF whose
+      // URL doesn't end in ".pdf" lands here. Try reading it as a PDF before
+      // giving up.
+      if (/^(https?|file):/i.test(pageUrl)) {
+        setLoadingMsg("Checking whether this is a PDF…");
+        if (await summarizePdf(pageUrl, pageTitle, { reportErrors: false })) return;
+      }
       showError(
-        "Could not read this page. Browser internal pages (brave://, about:) " +
-        "cannot be accessed. Try a regular website or PDF URL."
+        pageUrl.startsWith("file:")
+          ? "Could not read this local file. In brave://extensions, open this extension's " +
+            "Details and turn on \"Allow access to file URLs\", or use 📄 Upload instead."
+          : "Could not read this page. Browser internal pages (brave://, about:) " +
+            "cannot be accessed. Try a regular website or PDF URL."
       );
       return;
     }
@@ -706,6 +681,62 @@ function setLoadingMsg(msg) {
 function showError(msg) {
   errorMsg.textContent = msg;
   showView("error");
+}
+
+// ── PDF tab handling ──────────────────────────────────────────────────────
+// True when the URL's path ends in ".pdf", ignoring any ?query or #fragment
+// (e.g. "contract.pdf#page=3" or "contract.pdf?download=1").
+function looksLikePdfUrl(url) {
+  try {
+    return new URL(url).pathname.toLowerCase().endsWith(".pdf");
+  } catch {
+    return false;
+  }
+}
+
+// Extract the PDF at `url`, then summarize it. Returns true on success.
+// With reportErrors false, failures return false silently so the caller can
+// show its own message (used when we're only guessing the tab is a PDF).
+async function summarizePdf(url, title, { reportErrors }) {
+  setLoadingMsg("Reading PDF…");
+  let pdfResult = await chrome.runtime.sendMessage({
+    type: "EXTRACT_PDF",
+    payload: { url },
+  });
+
+  // Browsers without the offscreen API (Firefox, Safari): run PDF.js here
+  if (pdfResult?.error === "NO_OFFSCREEN") {
+    pdfResult = await extractPdfLocally(url);
+  }
+
+  if (!pdfResult || pdfResult.error || !pdfResult.text?.trim()) {
+    if (reportErrors) {
+      if (url.startsWith("file:") && pdfResult?.error) {
+        showError(
+          "Could not read this local PDF. In brave://extensions, open this extension's " +
+          "Details and turn on \"Allow access to file URLs\", or use 📄 Upload instead."
+        );
+      } else {
+        const reason = pdfResult?.error ||
+          "no text found. It may be a scanned image; a PDF needs selectable text.";
+        showError(`Could not read PDF: ${reason}`);
+      }
+    }
+    return false;
+  }
+
+  setLoadingMsg("Processing PDF with Rust/WASM engine…");
+
+  // The PDF is plain text already. Wrap it in minimal HTML so the Rust HTML
+  // parser can handle it, escaping it so text like "<b>" isn't read as markup.
+  const wrappedHtml = `<html><body><article>${escapeHtml(pdfResult.text).replace(/\n/g, "<br>")}</article></body></html>`;
+  const resultJson  = build_summary_result_from_html(wrappedHtml, url, MAX_PROMPT_CHARS);
+  const result      = JSON.parse(resultJson);
+
+  metaChips.innerHTML = render_meta_html(result.word_count, result.reading_time_minutes, url);
+
+  await runAiAndRender(result, resultJson, url, title || `PDF (${pdfResult.pageCount} pages)`);
+  return true;
 }
 
 // ── PDF extraction without an offscreen document ──────────────────────────
