@@ -36,6 +36,22 @@ html, body {
   padding: 16px 20px;
 }
 
+/* Opened as its own window (PDFs and browser pages): the window is already
+   centered over the browser, so the card fills it with no dimmed border */
+html.own-window .page-backdrop {
+  padding: 0;
+  background: var(--surface);
+  animation: none;
+}
+html.own-window .page-modal {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 @keyframes fpf-fade {
   from { opacity: 0; }
   to   { opacity: 1; }

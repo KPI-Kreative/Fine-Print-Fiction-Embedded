@@ -484,6 +484,7 @@ async function showStoryOverPage() {
 }
 
 async function hideStoryOverPage() {
+  closeStoryWindow();
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (tab?.id) await sendTabMessage(tab.id, { type: "HIDE_STORY" });
@@ -491,8 +492,56 @@ async function hideStoryOverPage() {
   storyStore.remove(STORY_KEY);
 }
 
+// ── Story window (PDFs and browser pages) ─────────────────────────────────
+// Where the overlay can't be placed on the page, open the same story page in
+// its own small window, centered over the browser window. A modal inside the
+// side panel could only be centered within the narrow panel.
+const STORY_WINDOW = { maxWidth: 820, maxHeight: 900, margin: 80 };
+let storyWindowId = null;
+
+function closeStoryWindow() {
+  if (storyWindowId === null) return;
+  chrome.windows.remove(storyWindowId).catch(() => { /* already closed */ });
+  storyWindowId = null;
+}
+
+async function showStoryWindow() {
+  if (!storyOutput.hasChildNodes() || !chrome.windows?.create) return false;
+  try {
+    await storyStore.set({ [STORY_KEY]: { html: lastStoryHtml, title: storyModalTitle.textContent } });
+    closeStoryWindow(); // replace any previous story window
+
+    // The side panel belongs to the browser window that was last focused
+    const browserWin = await chrome.windows.getLastFocused();
+    const bw = browserWin.width  ?? 1024;
+    const bh = browserWin.height ?? 768;
+    const width  = Math.max(360, Math.min(STORY_WINDOW.maxWidth,  bw - STORY_WINDOW.margin));
+    const height = Math.max(400, Math.min(STORY_WINDOW.maxHeight, bh - STORY_WINDOW.margin));
+
+    const win = await chrome.windows.create({
+      url: chrome.runtime.getURL("src/story/story.html"),
+      type: "popup",
+      width,
+      height,
+      left: Math.round((browserWin.left ?? 0) + (bw - width) / 2),
+      top:  Math.round((browserWin.top  ?? 0) + (bh - height) / 2),
+      focused: true,
+    });
+    storyWindowId = win?.id ?? null;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+chrome.windows?.onRemoved?.addListener((id) => {
+  if (id === storyWindowId) storyWindowId = null;
+});
+
 async function showStory() {
-  if (!(await showStoryOverPage())) openStoryModal();
+  if (await showStoryOverPage()) return;
+  if (await showStoryWindow()) return;
+  openStoryModal(); // last resort, e.g. browsers without the windows API
 }
 
 btnStoryOpen.addEventListener("click", showStory);

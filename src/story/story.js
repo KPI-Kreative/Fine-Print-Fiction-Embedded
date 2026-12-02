@@ -19,8 +19,17 @@ const output   = document.getElementById("story-output");
 const titleEl  = document.getElementById("story-title");
 const btnClose = document.getElementById("btn-close");
 
+// On PDFs and browser pages the side panel opens this page as its own
+// window instead of an iframe over the website
+const isOwnWindow = window.top === window;
+document.documentElement.classList.toggle("own-window", isOwnWindow);
+
 function close() {
   stopSpeaking();
+  if (isOwnWindow) {
+    window.close();
+    return;
+  }
   // content.js removes the overlay; it only accepts this from our extension
   window.parent.postMessage({ type: "FPF_CLOSE_STORY" }, "*");
 }
