@@ -40,6 +40,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     });
   }
 
+  if (message.type === "SHOW_STORY") {
+    showStoryOverlay();
+    sendResponse({ ok: true });
+  }
+
+  if (message.type === "HIDE_STORY") {
+    closeStoryOverlay();
+    sendResponse({ ok: true });
+  }
+
   if (message.type === "TOGGLE_SPLIT") {
     toggleSplitScreen(message.payload?.sidepanelUrl);
     sendResponse({ ok: true });
@@ -62,7 +72,43 @@ function closeSplitScreen() {
 window.addEventListener("message", (event) => {
   if (event.origin !== EXTENSION_ORIGIN) return;
   if (event.data?.type === "FPF_CLOSE_OVERLAY") closeSplitScreen();
+  if (event.data?.type === "FPF_CLOSE_STORY")   closeStoryOverlay();
 });
+
+// ── Full-page story overlay ───────────────────────────────────────────────
+// An iframe covering the whole page, showing src/story/story.html. That page
+// draws the dimmed backdrop and the story card itself.
+const STORY_OVERLAY_ID = "fpf-story-overlay";
+let savedOverflow = null;
+
+function showStoryOverlay() {
+  closeStoryOverlay(); // replace any previous story
+
+  const iframe = document.createElement("iframe");
+  iframe.id = STORY_OVERLAY_ID;
+  iframe.src = chrome.runtime.getURL("src/story/story.html");
+  iframe.title = "Fine Print Fiction retelling";
+  iframe.style.cssText = [
+    "position:fixed", "inset:0", "width:100vw", "height:100vh",
+    "border:none", "margin:0", "padding:0",
+    "z-index:2147483647", "background:transparent", "color-scheme:normal",
+  ].join(";");
+  // Move keyboard focus into the overlay so Esc and Tab work right away
+  iframe.addEventListener("load", () => iframe.focus());
+
+  // Stop the page behind from scrolling while the story is open
+  savedOverflow = document.documentElement.style.overflow;
+  document.documentElement.style.overflow = "hidden";
+  document.documentElement.appendChild(iframe);
+}
+
+function closeStoryOverlay() {
+  const existing = document.getElementById(STORY_OVERLAY_ID);
+  if (!existing) return;
+  existing.remove();
+  document.documentElement.style.overflow = savedOverflow ?? "";
+  savedOverflow = null;
+}
 
 function toggleSplitScreen(sidepanelUrl) {
   const existing = document.getElementById(OVERLAY_ID);

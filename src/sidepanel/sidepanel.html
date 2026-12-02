@@ -96,9 +96,20 @@
         <div class="spinner spinner-sm" aria-hidden="true"></div>
         <span id="story-status-msg"></span>
       </div>
+      <!-- Reopens the last retelling after the modal is closed -->
+      <button id="btn-story-open" class="btn btn-ghost" type="button" hidden>📖 Show retelling</button>
     </section>
-    <div id="story-output" aria-live="polite"></div>
   </div>
+
+  <!-- ── Story retelling modal ─────────────────────────────── -->
+  <dialog id="story-modal" class="story-modal" aria-labelledby="story-modal-title">
+    <header class="story-modal-header">
+      <h2 id="story-modal-title">Retelling</h2>
+      <button id="btn-story-close" class="icon-btn story-modal-close" type="button"
+        aria-label="Close retelling">✕</button>
+    </header>
+    <div id="story-output" class="story-modal-body"></div>
+  </dialog>
 
   <div id="view-result" class="view" hidden>
     <!-- AI summary -->
