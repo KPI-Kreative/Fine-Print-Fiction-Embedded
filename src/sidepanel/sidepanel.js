@@ -16,7 +16,7 @@
 // Collapsible cards and read-aloud buttons, shared with the story overlay page
 import {
   makeCollapsible, stopSpeaking, stopSpeakingIn,
-  addSpeakButton, addStorySpeakButtons,
+  addSpeakButton, addStorySpeakButtons, setupTextSize,
 } from "./ui.js";
 
 // Loaded dynamically (not a static import) so a missing src/wasm build shows an
@@ -399,35 +399,16 @@ function addCopyButton(parent, label, getText) {
 }
 
 // ── Text size ─────────────────────────────────────────────────────────────
-// Every font size in sidepanel.css is multiplied by --text-scale.
-// The choice is saved so it carries over to the next time the panel opens.
-const TEXT_SCALES = [1, 1.15, 1.3, 1.5, 1.75];
-const btnTextSmaller = document.getElementById("btn-text-smaller");
-const btnTextLarger  = document.getElementById("btn-text-larger");
-let textScaleIndex = 0;
-
-function applyTextScale(index) {
-  textScaleIndex = Math.max(0, Math.min(TEXT_SCALES.length - 1, index));
-  document.documentElement.style.setProperty("--text-scale", TEXT_SCALES[textScaleIndex]);
-  btnTextSmaller.disabled = textScaleIndex === 0;
-  btnTextLarger.disabled  = textScaleIndex === TEXT_SCALES.length - 1;
-  const pct = Math.round(TEXT_SCALES[textScaleIndex] * 100);
-  btnTextSmaller.title = btnTextLarger.title = `Text size: ${pct}%`;
-}
-
-function changeTextScale(step) {
-  applyTextScale(textScaleIndex + step);
-  chrome.storage.local.set({ text_scale: TEXT_SCALES[textScaleIndex] });
-}
-
-btnTextSmaller.addEventListener("click", () => changeTextScale(-1));
-btnTextLarger.addEventListener("click",  () => changeTextScale(+1));
-
-applyTextScale(0);
-chrome.storage.local.get("text_scale").then(({ text_scale }) => {
-  const saved = TEXT_SCALES.indexOf(text_scale);
-  if (saved > 0) applyTextScale(saved);
-});
+// Logic lives in ui.js. The header and the story modal each have A− / A+;
+// all of them share one saved setting.
+setupTextSize(
+  document.getElementById("btn-text-smaller"),
+  document.getElementById("btn-text-larger"),
+);
+setupTextSize(
+  document.getElementById("btn-story-text-smaller"),
+  document.getElementById("btn-story-text-larger"),
+);
 
 // The retelling controls card is static HTML, so enhance it now
 makeCollapsible(viewStory);

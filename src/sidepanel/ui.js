@@ -1,7 +1,55 @@
 /**
  * ui.js – UI helpers shared by the side panel and the full-page story overlay
- * (src/story/story.html): collapsible cards and read-aloud buttons.
+ * (src/story/story.html): text size, collapsible cards and read-aloud buttons.
  */
+
+// ── Text size ─────────────────────────────────────────────────────────────
+// Every font size in sidepanel.css is multiplied by --text-scale.
+// The choice is saved in extension storage, so it carries over between
+// sessions and stays in sync across the side panel, its modal and the
+// full-page story overlay.
+const TEXT_SCALES = [1, 1.15, 1.3, 1.5, 1.75];
+const TEXT_SCALE_KEY = "text_scale";
+const textSizePairs = [];   // every [smaller, larger] button pair on this page
+let textScaleIndex = 0;
+let textSizeReady = false;
+
+function applyTextScale(index) {
+  textScaleIndex = Math.max(0, Math.min(TEXT_SCALES.length - 1, index));
+  document.documentElement.style.setProperty("--text-scale", TEXT_SCALES[textScaleIndex]);
+  const title = `Text size: ${Math.round(TEXT_SCALES[textScaleIndex] * 100)}%`;
+  for (const [smaller, larger] of textSizePairs) {
+    smaller.disabled = textScaleIndex === 0;
+    larger.disabled  = textScaleIndex === TEXT_SCALES.length - 1;
+    smaller.title = larger.title = title;
+  }
+}
+
+function changeTextScale(step) {
+  applyTextScale(textScaleIndex + step);
+  chrome.storage.local.set({ [TEXT_SCALE_KEY]: TEXT_SCALES[textScaleIndex] });
+}
+
+// Wire up an A− / A+ button pair. Call once per pair.
+export function setupTextSize(smallerBtn, largerBtn) {
+  textSizePairs.push([smallerBtn, largerBtn]);
+  smallerBtn.addEventListener("click", () => changeTextScale(-1));
+  largerBtn.addEventListener("click",  () => changeTextScale(+1));
+  applyTextScale(textScaleIndex);
+
+  if (textSizeReady) return;
+  textSizeReady = true;
+  chrome.storage.local.get(TEXT_SCALE_KEY).then(({ [TEXT_SCALE_KEY]: saved }) => {
+    const i = TEXT_SCALES.indexOf(saved);
+    if (i > 0) applyTextScale(i);
+  });
+  // Follow changes made on another page (e.g. the overlay while the panel is open)
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !(TEXT_SCALE_KEY in changes)) return;
+    const i = TEXT_SCALES.indexOf(changes[TEXT_SCALE_KEY].newValue);
+    if (i >= 0 && i !== textScaleIndex) applyTextScale(i);
+  });
+}
 
 // ── Collapsible cards ─────────────────────────────────────────────────────
 // Every `.section` card with a `.section-title` gets a toggle button in its

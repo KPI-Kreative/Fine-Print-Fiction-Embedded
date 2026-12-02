@@ -6,7 +6,9 @@
  * extension storage under STORY_KEY before asking for the overlay.
  */
 
-import { makeCollapsible, addStorySpeakButtons, stopSpeaking } from "../sidepanel/ui.js";
+import {
+  makeCollapsible, addStorySpeakButtons, stopSpeaking, setupTextSize,
+} from "../sidepanel/ui.js";
 
 const STORY_KEY = "fpf_story";
 // storage.session keeps the story out of disk storage; older Firefox lacks it
@@ -27,9 +29,11 @@ btnClose.addEventListener("click", close);
 backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
 
-// Match the text size chosen in the side panel
-const { text_scale } = await chrome.storage.local.get("text_scale");
-if (text_scale > 0) document.documentElement.style.setProperty("--text-scale", text_scale);
+// A− / A+ share the side panel's saved text size, in both directions
+setupTextSize(
+  document.getElementById("btn-text-smaller"),
+  document.getElementById("btn-text-larger"),
+);
 
 const { [STORY_KEY]: story } = await store.get(STORY_KEY);
 if (story?.html) {
