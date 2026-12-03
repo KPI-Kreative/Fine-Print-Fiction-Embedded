@@ -236,6 +236,47 @@ body {
 
 .disclaimer strong { color: var(--text); }
 
+/* "Limitations" link with a hover/focus box above the disclaimer.
+   The sticky footer is the positioning box, so the tip spans its width. */
+.limits { display: inline; }
+
+.limits-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--brand);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+}
+.limits-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 2px; }
+
+.limits-tip {
+  display: none;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 100%;
+  z-index: 30;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--brand-dark);
+  color: #fff;
+  font-size: calc(11.5px * var(--text-scale));
+  line-height: 1.45;
+  box-shadow: var(--shadow);
+}
+.limits:hover .limits-tip,
+.limits:focus-within .limits-tip { display: block; }
+.limits.dismissed .limits-tip { display: none; }
+
+.limits-tip strong { color: #fff; }
+.limits-tip ul { margin: 4px 0 0; padding-left: 16px; }
+.limits-tip li + li { margin-top: 4px; }
+
 /* ── Romance retelling ────────────────────────────────────── */
 /* Sits directly above the summary, so drop the gap between them */
 .story-view { padding-bottom: 0; }

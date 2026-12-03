@@ -127,6 +127,15 @@ btnSummarize.addEventListener("click", safeRun);
 btnRetry.addEventListener("click", safeRun);
 btnSettings.addEventListener("click", () => chrome.runtime.openOptionsPage());
 btnDemo.addEventListener("click", loadDemo);
+
+// "Limitations" box in the disclaimer: CSS shows it on hover and focus.
+// Esc hides it until the pointer or focus leaves.
+const limits = document.querySelector(".limits");
+limits?.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") limits.classList.add("dismissed");
+});
+limits?.addEventListener("mouseleave", () => limits.classList.remove("dismissed"));
+limits?.addEventListener("focusout",   () => limits.classList.remove("dismissed"));
 btnUpload.addEventListener("click", () => fileUpload.click());
 fileUpload.addEventListener("change", async () => {
   const file = fileUpload.files?.[0];

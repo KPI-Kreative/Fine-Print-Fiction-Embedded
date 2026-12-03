@@ -140,6 +140,23 @@
     <strong>For entertainment only. Not legal advice.</strong>
     AI summaries can contain mistakes. Check the original document and talk to a
     qualified professional before making decisions.
+    <!-- Shown on hover and on keyboard focus (or tap); Esc hides it -->
+    <div class="limits">
+      <button type="button" id="btn-limits" class="limits-link" aria-describedby="limits-tip">Limitations</button>
+      <div id="limits-tip" class="limits-tip" role="tooltip">
+        <strong>Limitations</strong>
+        <ul>
+          <li><strong>Files:</strong> uploads up to 20 MB, in PDF, TXT, MD or HTML. Word files aren't supported.</li>
+          <li><strong>Document length:</strong> only the first 40,000 characters (about 6,000–7,000 words) go to the AI. Anything after that isn't summarized.</li>
+          <li><strong>Scanned PDFs:</strong> the text must be selectable. Scanned pages and photos of documents can't be read.</li>
+          <li><strong>Pages it can't read:</strong> browser pages such as chrome:// or brave://, and extension store pages.</li>
+          <li><strong>Summary length:</strong> each summary has a length cap, so long documents get a shorter summary that can leave out details.</li>
+          <li><strong>Retellings:</strong> 4 to 8 chapters, so not every term is retold.</li>
+          <li><strong>Clause links:</strong> found by matching text on your device. The closest passage may not be the right clause.</li>
+          <li><strong>AI provider:</strong> uses your own API key, so your provider's usage limits, costs and data policies apply.</li>
+        </ul>
+      </div>
+    </div>
   </footer>
 
   <script type="module" src="sidepanel.js"></script>
