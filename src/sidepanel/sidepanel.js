@@ -246,7 +246,7 @@ async function runSummarize() {
 }
 
 // ── Demo ──────────────────────────────────────────────────────────────────
-const DEMO_URL = "https://www.termsfeed.com/public/uploads/2022/01/sample-small-business-terms-conditions-template.pdf";
+const DEMO_URL = "https://kreativity.ca/sample-contract-pdf/?doc=terms-of-service";
 
 async function loadDemo() {
   try {
@@ -262,7 +262,7 @@ async function loadDemo() {
   lastSummary    = "";
   metaChips.innerHTML = "";
   resetStory();
-  idleMsg.innerHTML = "Demo loaded: a sample terms and conditions PDF. Click <strong>Summarize</strong> to see a summary.";
+  idleMsg.innerHTML = "Demo loaded: a sample Terms of Service. Click <strong>Summarize</strong> to see a summary.";
   showView("idle");
 }
 
