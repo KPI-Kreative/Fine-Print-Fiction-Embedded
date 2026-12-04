@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Run Rust tests on save",
+      "trigger": "PostFileSave",
+      "description": "Runs the Rust engine's unit tests whenever a .rs file is saved, so a broken change shows up right away.",
+      "matcher": "\\.rs$",
+      "action": {
+        "type": "command",
+        "command": "cargo test --lib --quiet --manifest-path wasm-engine/Cargo.toml",
+        "timeout": 240
+      }
+    }
+  ]
+}
